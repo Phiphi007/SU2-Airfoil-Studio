@@ -67,9 +67,26 @@ def read_adjoint_history(path: Path) -> dict[str, float | int]:
     names = {name.strip().strip('"'): name for name in rows[0]}
     residual_name = names.get("rms[A_Rho]")
     iteration_name = names.get("Inner_Iter") or names.get("Iteration")
-    result: dict[str, float | int] = {"rows": len(rows)}
-    if residual_name:
-        result["final_density_residual"] = float(rows[-1][residual_name])
+    if not residual_name or not iteration_name:
+        raise RuntimeError(f"Adjoint history lacks density residual or iteration: {path}")
+    residuals = np.asarray([
+        [float(row[column]) for key, column in names.items() if key.startswith("rms[")]
+        for row in rows
+    ])
+    density = np.asarray([float(row[residual_name]) for row in rows])
+    tail = residuals[-50:]
+    if (len(rows) < 50 or not np.isfinite(residuals).all()
+            or np.any(np.max(tail, axis=0) > np.min(residuals, axis=0) + 2.0)
+            or np.any(np.mean(tail[-10:], axis=0) > np.mean(tail[:10], axis=0) + 0.25)
+            or density[-1] > density[0] - 1.0):
+        raise RuntimeError(
+            "伴随结果不可靠 / Unreliable adjoint history "
+            f"({len(rows)} iterations, log10 RMS density {density[0]:.3g} -> "
+            f"{density[-1]:.3g}): {path}"
+        )
+    result: dict[str, float | int] = {
+        "rows": len(rows), "final_density_residual": float(density[-1]),
+    }
     if iteration_name:
         result["final_iteration"] = int(float(rows[-1][iteration_name]))
     return result
@@ -94,7 +111,9 @@ def json_ready(value: Any) -> Any:
     if isinstance(value, np.ndarray):
         return value.tolist()
     if isinstance(value, np.generic):
-        return value.item()
+        return json_ready(value.item())
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
     if isinstance(value, dict):
         return {key: json_ready(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):

@@ -132,10 +132,10 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if args.post_only:
-        print("[1/1] 正在从已有 SU2 CSV 生成报告...")
+        print("[1/1] 正在从已有 SU2 CSV 生成报告 / Building report from existing SU2 CSV...")
         return post_analyzer.generate_report(output_dir, language=args.language)
 
-    print("[1/5] 正在清洗翼型并统一为尖后缘...")
+    print("[1/5] 正在清洗翼型并统一为尖后缘 / Cleaning airfoil and enforcing a sharp trailing edge...")
     processed = airfoil_processor.process_airfoil(
         args.airfoil,
         surface_point_count=args.surface_points,
@@ -147,7 +147,7 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
     velocity = args.velocity or args.mach * math.sqrt(1.4 * 287.05 * args.temperature)
     kinematic_viscosity = args.nu or velocity * chord / args.reynolds
 
-    print("[2/5] 正在计算目标 Y+ 对应的第一层高度...")
+    print("[2/5] 正在计算目标 Y+ 对应的第一层高度 / Computing first-layer height for target Y+...")
     wall = yplus_calc.estimate_wall_spacing(
         velocity, chord, kinematic_viscosity, args.y_plus
     )
@@ -156,7 +156,7 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         f"delta_y={wall.first_layer_height:.4e} m"
     )
 
-    print("[3/5] 正在生成 Pointwise 风格多块 C-H 四边形网格...")
+    print("[3/5] 正在生成 Pointwise 风格多块 C-H 四边形网格 / Generating Pointwise-style multi-block C-H mesh...")
     mesh_path = mesh_architect.generate_mesh(
         x_coord,
         y_coord,
@@ -175,7 +175,7 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         wake_refinement=args.wake_refinement,
         show_gui=args.show_gmsh,
     )
-    print(f"      网格: {mesh_path}")
+    print(f"      网格 / Mesh: {mesh_path}")
 
     parameters = {
         "SOLVER": args.solver,
@@ -202,9 +202,9 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         template_path=PROJECT_ROOT / "config_template.cfg",
         output_dir=output_dir,
     )
-    print(f"[4/5] SU2 配置已生成: {run_config}")
+    print(f"[4/5] SU2 配置已生成 / SU2 configuration created: {run_config}")
     if args.mesh_only:
-        print("      --mesh-only 已启用，跳过求解与报告。")
+        print("      --mesh-only 已启用，跳过求解与报告 / Skipping solver and report.")
         return None
 
     su2_driver.run_cfd_streaming(
@@ -216,10 +216,10 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         process_control=process_control,
     )
     if args.skip_report:
-        print("[5/5] --skip-report 已启用，流程结束。")
+        print("[5/5] --skip-report 已启用，流程结束 / Report skipped; workflow complete.")
         return None
 
-    print("[5/5] 正在生成 SU2 气动报告...")
+    print("[5/5] 正在生成 SU2 气动报告 / Generating SU2 aerodynamic report...")
     return post_analyzer.generate_report(output_dir, language=args.language)
 
 

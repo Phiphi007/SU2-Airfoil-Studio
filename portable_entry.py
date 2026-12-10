@@ -45,7 +45,14 @@ def main() -> int:
     if sys.argv[1:2] == ["--worker"]:
         del sys.argv[1]
         from parametric_adjoint.cli import main as optimizer_main
-        return optimizer_main(sys.argv[1:])
+        try:
+            if os.environ.get("SU2_STUDIO_CONTAIN_WORKER") == "1":
+                from parametric_adjoint.process_tree import contain_worker
+                contain_worker()
+            return optimizer_main(sys.argv[1:])
+        except Exception:
+            traceback.print_exc()
+            return 1
     qt_gui_names = {"su2_airfoil_studio_qt"}
     if Path(sys.executable).stem.lower() in qt_gui_names or sys.argv[1:2] == ["--qt-gui"]:
         if sys.argv[1:2] == ["--qt-gui"]:

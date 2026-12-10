@@ -158,6 +158,7 @@ The application provides two starting points:
 - **D-BCE**：局部、稀疏、适合已有好翼型的微调。Sparse local refinement.
 - **混合 / Hybrid**：同一步同时使用 CST 与 D-BCE；维数更高。Uses both bases in one step.
 - **接力 / Relay**：先 CST 后 D-BCE；通常是推荐起点。CST first, then D-BCE; recommended default.
+- **SU2 原生 FFD / Native SU2 FFD**：显示二维控制框并以 `FFD_CONTROL_POINT_2D` 驱动 `SU2_DEF`。普通网格会先自动执行一次 `FFD_SETTING` 写入 FFD 元数据。Displays a 2-D control lattice and drives `SU2_DEF` with `FFD_CONTROL_POINT_2D`; a standard mesh is initialized automatically with `FFD_SETTING` first.
 
 ### 目标与约束 / Objectives and constraints
 
@@ -166,6 +167,7 @@ The application provides two starting points:
 3. 选择弯度、厚度或联合变量。Choose camber, thickness or combined modes.
 4. 输入最小厚度、最大单步位移、信赖域初值和最大尝试次数。Set thickness, displacement, trust radius and attempts.
 5. 对 D-BCE 设置激活笔刷数、最小半宽和最少支撑节点；不要盲目增加维数。最少支撑节点用于避免光滑笔刷在稀疏 CFD 壁面上离散成锯齿。For D-BCE, set active brush count, minimum half-width and minimum support nodes; more variables are not automatically better. The support-node gate prevents a smooth brush from becoming faceted on a sparse CFD wall.
+6. 对 FFD 设置弦向控制点数和控制框边距。橙色圆点为活动点，灰色方点为固定端点列；优化完成后绿色曲线与蓝色基准曲线叠加。For FFD, set the chordwise point count and box margins. Orange circles are active and gray squares are fixed end columns; after optimization the green result is overlaid on the blue baseline.
 
 优化循环为：正问题 → 离散伴随 → 梯度投影/变量预条件 → 信赖域试步 → SU2_DEF → 新正问题 → 接受或缩小步长。The loop is direct solve → discrete adjoint → projected/preconditioned direction → trust-region trial → SU2_DEF → corrected direct solve → accept or shrink.
 

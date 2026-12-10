@@ -18,7 +18,7 @@
 
 ## Download and launch
 
-Download `SU2_Airfoil_Studio_V1.0.1_Windows_x64.zip` from [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.1), verify SHA-256, extract the complete folder and run `SU2_Airfoil_Studio_Qt.exe`.
+Download `SU2_Airfoil_Studio_V1.0.2_Windows_x64.zip` and its SHA-256 file from [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.2). Compare the published hash with `Get-FileHash .\SU2_Airfoil_Studio_V1.0.2_Windows_x64.zip -Algorithm SHA256` in PowerShell, extract the entire folder, and run `SU2_Airfoil_Studio_Qt.exe`.
 
 - Windows 10/11 x64 is supported.
 - SU2 8.5.0 direct, discrete-adjoint and deformation tools plus Gmsh are bundled.
@@ -27,13 +27,13 @@ Download `SU2_Airfoil_Studio_V1.0.1_Windows_x64.zip` from [GitHub Releases](http
 
 ## What it is
 
-SU2 Airfoil Studio is a professional desktop application for 2-D airfoil design and aerodynamic optimization. Its PySide6 + VTK workspace follows a compact industrial layout. The legacy three-curve BCE editor remains available for manual control-point design, while the resulting geometry is handed without a shape jump to D-BCE, CST, hybrid or CST-to-D-BCE relay optimization. Meshes, logs, convergence plots and contours remain embedded without recurring console windows.
+SU2 Airfoil Studio is a professional desktop application for 2-D airfoil design and aerodynamic optimization. Its PySide6 + VTK workspace follows a compact industrial layout. The legacy three-curve BCE editor remains available for manual control-point design, while the resulting geometry is handed without a shape jump to D-BCE, CST, hybrid, CST-to-D-BCE relay or native SU2 FFD optimization. Meshes, logs, convergence plots and contours remain embedded without recurring console windows.
 
 Core capabilities:
 
 - Legacy three-curve BCE editing, constraint modes, undo and DAT export.
 - Mesh-resolved compact-support D-BCE local brushes.
-- CST, D-BCE, hybrid and relay parameterizations.
+- CST, D-BCE, hybrid, relay and native SU2 2-D FFD parameterizations.
 - Pointwise-style all-quadrilateral C-H structured meshes.
 - SU2 direct solves, live residual/CL/CD monitoring and two safe stop modes.
 - Configurable VTK contours, pressure plots, reports and discrete-adjoint optimization.
@@ -48,7 +48,22 @@ Core capabilities:
 
 > The solver screenshot demonstrates live monitoring. Its transonic trial does not satisfy this project's convergence criteria and is not presented as validated CFD data.
 
-## Measured end-to-end result
+## V1.0.2 adjoint validation
+
+The Windows portable build ran a fixed-lift NACA0012 case with SU2 8.5.0, Euler, Mach 0.75, a baseline AoA of 2°, and 5,846 quadrilateral cells. One native 2-D FFD step was accepted.
+
+| Metric | Baseline | Accepted FFD candidate |
+|---|---:|---:|
+| CD | 0.0113959066 | 0.0100474708 (**−11.83%**) |
+| CL | 0.3722045985 | 0.3722051727 |
+| Target CL and tolerance | 0.372204423 | Absolute error 7.50×10⁻⁷ within 2×10⁻⁵ |
+| Wall time including baseline solve | — | **63.91 s** |
+
+The tests also reproduced a diverging Mach 1.6 RANS adjoint and blocked it before gradient projection. A separate candidate met the lift and trust-region criteria but was rejected after its 10-iteration flow correction. Changing the baseline AoA to 2.1° triggered a fresh solve that reached the log-density residual target of −8. Qt reported zero accepted steps explicitly, and stopping an active study left no SU2 child process. The focused suite passed 49 tests and 20 subtests. The measured drag reduction applies to this Euler case and mesh.
+
+For the workflow, see [Discrete-adjoint optimization](#7-discrete-adjoint-optimization) and the [V1.0.2 guide](docs/V1.0.2.md).
+
+## Earlier D-BCE end-to-end result
 
 On 2026-11-23, a strict fixed-lift NACA0012 workflow was completed with SU2 8.5.0. The baseline was continued for 2400 iterations until its force window stabilized, followed by local-polar measurements, DRAG/LIFT discrete adjoints, DOT, four-variable D-BCE, SU2_DEF and three angle-of-attack trim solves. Conditions were Mach 0.15 and Re=3×10⁶ with `CLtarget=0.21585257`.
 
@@ -100,7 +115,10 @@ The Results page displays Mach, pressure, Cp, temperature, Y+ and other arrays. 
 
 ### 7. Discrete-adjoint optimization
 
-Establish a trustworthy baseline, then choose CST global search, D-BCE local refinement, hybrid mode or CST→D-BCE relay. Configure fixed-AoA/fixed-lift objectives, camber/thickness modes, variables, geometry constraints, AoA bounds, trust region, adjoint iterations and CFL. Accepted shapes can be exported as `.dat` or discarded.
+1. In **Solver**, set the operating conditions and run a direct solve. Keep the case directory containing `mesh.su2`, `run.cfg`, and the flow restart file.
+2. In **Adjoint Optimization**, select that case. Choose CST, D-BCE, hybrid, CST→D-BCE relay, or **SU2 native FFD**. For the fixed-lift example, enter target CL `0.372204423` and use the 8×2 FFD lattice. Set the design constraints and start the study.
+3. Follow the output log and attempt table. The optimizer recomputes the baseline. A change to Mach, AoA, Reynolds number, or temperature starts the baseline from freestream. If the flow solve reaches its iteration limit before convergence, increase the iteration budget in **Solver** and retry.
+4. Open `airfoil_comparison.png` and `final_airfoil.dat` in the study folder after a step is accepted. FFD also shows the airfoil and lattice overlay in Qt. With zero accepted steps, the baseline is retained and the UI reports that outcome. **Stop** ends the worker and its SU2 child processes.
 
 ## BCE and D-BCE mathematics
 

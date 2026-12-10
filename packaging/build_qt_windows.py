@@ -105,6 +105,9 @@ def main() -> int:
 
     for source, destination in (
         (ROOT / "README.md", output / "README.md"),
+        (ROOT / "README.en.md", output / "README.en.md"),
+        (ROOT / "README.zh-CN.md", output / "README.zh-CN.md"),
+        (ROOT / "RELEASE_NOTES.md", output / "RELEASE_NOTES.md"),
         (ROOT / "docs" / "QT_MIGRATION.md", output / "QT_MIGRATION.md"),
         (ROOT / "THIRD_PARTY_NOTICES.md", output / "THIRD_PARTY_NOTICES.md"),
     ):

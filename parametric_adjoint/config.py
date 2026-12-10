@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ class Case:
     reynolds: float | None = None
     initial_cl: float | None = None
     initial_cd: float | None = None
+    temperature: float | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,9 @@ class Parameterization:
     relay_cst_steps: int = 3
     hybrid_cst_weight: float = 0.65
     hybrid_bce_weight: float = 0.35
+    ffd_chordwise_points: int = 8
+    ffd_x_margin: float = 0.03
+    ffd_y_margin: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -84,13 +89,14 @@ class Constraints:
 
 @dataclass(frozen=True)
 class Solver:
-    direct_iterations: int = 2400
-    correction_iterations: int = 1200
+    direct_iterations: int = 6000
+    correction_iterations: int = 4000
     adjoint_iterations: int = 800
     adjoint_cfl: float = 50.0
     threads: int = 1
     max_cl_corrections: int = 2
     cl_tolerance: float = 2.0e-5
+    direct_residual_target: float = -8.0
 
 
 @dataclass(frozen=True)
@@ -146,6 +152,7 @@ def load_config(path: str | Path) -> StudyConfig:
             reynolds=float(case["reynolds"]) if case.get("reynolds") is not None else None,
             initial_cl=float(case["initial_cl"]) if case.get("initial_cl") is not None else None,
             initial_cd=float(case["initial_cd"]) if case.get("initial_cd") is not None else None,
+            temperature=float(case["temperature"]) if case.get("temperature") is not None else None,
         ),
         objective=Objective(**_section(payload, "objective")),
         parameterization=Parameterization(**_section(payload, "parameterization")),
@@ -160,14 +167,20 @@ def load_config(path: str | Path) -> StudyConfig:
 def _validate(cfg: StudyConfig) -> None:
     if cfg.steps < 1:
         raise ValueError("steps must be >= 1")
-    if cfg.parameterization.mode not in {"cst", "bce", "hybrid", "relay"}:
-        raise ValueError("parameterization.mode must be cst, bce, hybrid, or relay")
+    if cfg.parameterization.mode not in {"cst", "bce", "hybrid", "relay", "ffd"}:
+        raise ValueError("parameterization.mode must be cst, bce, hybrid, relay, or ffd")
     if cfg.parameterization.shape_mode not in {"camber", "thickness", "both"}:
         raise ValueError("shape_mode must be camber, thickness, or both")
     if not 0.0 < cfg.parameterization.bce_min_half_width < 0.5:
         raise ValueError("bce_min_half_width must lie between 0 and 0.5")
     if cfg.parameterization.bce_min_support_points < 6:
         raise ValueError("bce_min_support_points must be >= 6")
+    if not 4 <= cfg.parameterization.ffd_chordwise_points <= 40:
+        raise ValueError("ffd_chordwise_points must lie between 4 and 40")
+    if not 0.0 <= cfg.parameterization.ffd_x_margin <= 0.5:
+        raise ValueError("ffd_x_margin must lie between 0 and 0.5")
+    if not 0.005 <= cfg.parameterization.ffd_y_margin <= 0.5:
+        raise ValueError("ffd_y_margin must lie between 0.005 and 0.5")
     if cfg.objective.mode not in {"fixed_aoa", "fixed_lift"}:
         raise ValueError("objective.mode must be fixed_aoa or fixed_lift")
     if cfg.objective.mode == "fixed_lift":
@@ -175,14 +188,25 @@ def _validate(cfg: StudyConfig) -> None:
         missing = [name for name in names if getattr(cfg.objective, name) is None]
         if missing:
             raise ValueError("fixed_lift requires objective." + ", objective.".join(missing))
+        if not math.isfinite(cfg.objective.dcl_dalpha) or cfg.objective.dcl_dalpha == 0:
+            raise ValueError("objective.dcl_dalpha must be finite and nonzero")
+    if min(cfg.solver.direct_iterations, cfg.solver.correction_iterations,
+           cfg.solver.adjoint_iterations, cfg.solver.threads) < 1:
+        raise ValueError("Solver iterations and threads must be positive")
+    if not math.isfinite(cfg.solver.direct_residual_target) or cfg.solver.direct_residual_target >= 0:
+        raise ValueError("solver.direct_residual_target must be finite and negative")
+    if not 0 < cfg.trust_region.shrink_factor < 1:
+        raise ValueError("trust_region.shrink_factor must lie between 0 and 1")
+    if not 0 < cfg.trust_region.minimum_radius <= cfg.trust_region.initial_radius <= cfg.trust_region.maximum_radius:
+        raise ValueError("Trust radii must be positive and ordered")
     if cfg.constraints.aoa_min_deg > cfg.constraints.aoa_max_deg:
         raise ValueError("constraints.aoa_min_deg must not exceed aoa_max_deg")
     if not cfg.constraints.aoa_min_deg <= cfg.case.aoa_deg <= cfg.constraints.aoa_max_deg:
         raise ValueError("case.aoa_deg must lie inside the configured AoA bounds")
-    if cfg.case.mach is not None and cfg.case.mach <= 0.0:
-        raise ValueError("case.mach must be positive")
-    if cfg.case.reynolds is not None and cfg.case.reynolds <= 0.0:
-        raise ValueError("case.reynolds must be positive")
+    for name in ("mach", "reynolds", "temperature"):
+        value = getattr(cfg.case, name)
+        if value is not None and (not math.isfinite(value) or value <= 0.0):
+            raise ValueError(f"case.{name} must be finite and positive")
     for name, file in {
         "case.mesh": cfg.case.mesh,
         "case.restart": cfg.case.restart,

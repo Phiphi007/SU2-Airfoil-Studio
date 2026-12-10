@@ -773,7 +773,7 @@ def _build_strict_sharp_ch_grid(
     """生成尖后缘三块 C-H 外场与一个贴壁 C 形附面层块。"""
     progress = progress_callback or (lambda value, label: None)
     _, _, reconstruction = reconstruct_perimeter(inner, chord)
-    progress(15, "连续壁面重建与前缘修复")
+    progress(15, "连续壁面重建与前缘修复 / Rebuild wall continuity and repair leading edge")
     inner, control_indices = _resample_sharp_airfoil(
         inner,
         chord,
@@ -898,9 +898,12 @@ def _build_strict_sharp_ch_grid(
         (0.35, 0.35),
         (0.55, 0.35),
     )
-    progress(28, "构造贴壁层与外场连接")
+    progress(28, "构造贴壁层与外场连接 / Build boundary layer and farfield connection")
     for candidate_index, (blend_power, terminal_blend) in enumerate(blend_candidates):
-        progress(30 + 40 * candidate_index / len(blend_candidates), "优化多块网格连接")
+        progress(
+            30 + 40 * candidate_index / len(blend_candidates),
+            "优化多块网格连接 / Optimize multi-block mesh interfaces",
+        )
         bl_rings: list[FloatArray] = []
         for distance in distances:
             fraction = distance / max(bl_thickness, 1.0e-300)
@@ -1077,7 +1080,7 @@ def _build_strict_sharp_ch_grid(
             f"各块最小角：{block_quality_text}。"
         )
 
-    progress(75, "合并网格并检查 Jacobian")
+    progress(75, "合并网格并检查 Jacobian / Merge blocks and inspect Jacobian")
     nodes, quads, block_ids = _merge_structured_blocks(blocks, chord)
     quality = _quality_metrics(nodes, quads)
     bl_grid = next(grid for name, grid, _ in blocks if name == "boundary_layer_c")
@@ -1340,7 +1343,7 @@ def generate_mesh(
         if terminal_output:
             print(f"MESH_PROGRESS|{value:.0f}|{label}", flush=True)
 
-    progress(5, "检查输入几何")
+    progress(5, "检查输入几何 / Validate input geometry")
     rotated, center, chord = _rotate_to_chord_axis(x_values, y_values)
     boundary = _clean_sharp_boundary(rotated, chord)
     if delta_y >= boundary_layer_thickness_pct * chord:
@@ -1370,9 +1373,9 @@ def generate_mesh(
     mesh_path = output_path / "mesh.su2"
     msh_path = output_path / "mesh.msh"
     empty_triangles = np.empty((0, 3), dtype=np.int64)
-    progress(84, "写入 SU2 网格")
+    progress(84, "写入 SU2 网格 / Write SU2 mesh")
     _write_su2_file(mesh_path, nodes, empty_triangles, quads, markers)
-    progress(90, "写入预览与质量数据")
+    progress(90, "写入预览与质量数据 / Write preview and quality data")
     _write_gmsh_file(msh_path, nodes, quads, markers)
     np.savez_compressed(
         output_path / "mesh_preview.npz", nodes=nodes,
@@ -1385,16 +1388,17 @@ def generate_mesh(
 
     if terminal_output:
         print(
-            "Pointwise 风格全结构化 C-H 网格完成："
-            f"{metadata['circumferential_nodes']} × {metadata['radial_nodes']} 节点，"
-            f"{metadata['quadrilateral_cells']} 个四边形"
+            "Pointwise 风格全结构化 C-H 网格完成 / Structured C-H mesh complete: "
+            f"{metadata['circumferential_nodes']} × {metadata['radial_nodes']} 节点 / nodes, "
+            f"{metadata['quadrilateral_cells']} 个四边形 / quadrilaterals"
         )
         print(
-            "质量："
-            f"最小角 {metadata['minimum_angle_deg']:.2f}°，"
-            f"最小缩放 Jacobian {metadata['minimum_scaled_jacobian']:.4f}"
+            "质量 / Quality: "
+            f"最小角 / minimum angle {metadata['minimum_angle_deg']:.2f}°, "
+            f"最小缩放 Jacobian / minimum scaled Jacobian "
+            f"{metadata['minimum_scaled_jacobian']:.4f}"
         )
-    progress(100, "网格完成")
+    progress(100, "网格完成 / Mesh complete")
 
     if show_gui:
         gmsh = _load_gmsh()

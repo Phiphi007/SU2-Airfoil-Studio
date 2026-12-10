@@ -68,7 +68,7 @@ def _last_result(case_dir: Path) -> dict[str, Any]:
     return result
 
 
-def _cfg_number(path: Path, key: str, fallback: float) -> float:
+def config_number(path: Path, key: str, fallback: float | None) -> float | None:
     pattern = re.compile(rf"^\s*{re.escape(key)}\s*=\s*([^%#]+)", re.IGNORECASE)
     for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
         match = pattern.match(line)
@@ -116,9 +116,10 @@ def prepare_case_config(
             "direct_template": str(template.resolve()),
             "adjoint_template": str(template.resolve()),
             "marker": "airfoil",
-            "aoa_deg": float(last.get("aoa", last.get("angle_of_attack", _cfg_number(template, "AOA", 2.0)))),
-            "mach": _cfg_number(template, "MACH_NUMBER", 0.15),
-            "reynolds": _cfg_number(template, "REYNOLDS_NUMBER", 3_000_000.0),
+            "aoa_deg": config_number(template, "AOA", 2.0),
+            "mach": config_number(template, "MACH_NUMBER", None),
+            "reynolds": config_number(template, "REYNOLDS_NUMBER", None),
+            "temperature": config_number(template, "FREESTREAM_TEMPERATURE", None),
             "initial_cl": last.get("cl", last.get("lift_coefficient")),
             "initial_cd": last.get("cd", last.get("drag_coefficient")),
         },
@@ -141,6 +142,9 @@ def prepare_case_config(
             "relay_cst_steps": 3,
             "hybrid_cst_weight": 0.65,
             "hybrid_bce_weight": 0.35,
+            "ffd_chordwise_points": 8,
+            "ffd_x_margin": 0.03,
+            "ffd_y_margin": 0.05,
         },
         "trust_region": {
             "initial_radius": 0.0002,
@@ -161,8 +165,8 @@ def prepare_case_config(
             "aoa_max_deg": 15.0,
         },
         "solver": {
-            "direct_iterations": 2400,
-            "correction_iterations": 1200,
+            "direct_iterations": 6000,
+            "correction_iterations": 4000,
             "adjoint_iterations": 800,
             "adjoint_cfl": 50.0,
             "threads": 1,

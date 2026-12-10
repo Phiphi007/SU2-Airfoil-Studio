@@ -49,6 +49,7 @@ from parametric_adjoint.bridge import prepare_case_config
 from qt_app import QT_FRONTEND_VERSION
 from qt_app.airfoil_editor import AirfoilEditor
 from qt_app.backend import ApiProcess, OptimizerProcess
+from qt_app.ffd_view import FFDComparisonView
 from qt_app.solver_monitor import SolverConvergenceMonitor
 from qt_app.theme import apply_industrial_theme
 from qt_app.vtk_viewer import VTKView
@@ -99,6 +100,9 @@ ZH_TEXT = {
     "Minimum thickness": "最小厚度", "Maximum displacement": "最大位移", "Initial trust radius": "初始信赖域半径",
     "Optimization attempts": "优化尝试次数", "Adjoint iterations": "伴随迭代次数", "Adjoint CFL": "伴随 CFL",
     "CST variables": "CST 变量数", "D-BCE variables": "D-BCE 变量数", "Target CL": "目标 CL",
+    "SU2 native FFD": "SU2 原生 FFD", "FFD chordwise points": "FFD 弦向控制点数",
+    "FFD chordwise margin": "FFD 弦向边距", "FFD vertical margin": "FFD 法向边距",
+    "FFD control-box comparison": "FFD 控制框与翼型对比",
     "Direct-flow case": "直接流场算例", "SU2 AD bin": "SU2 AD 目录", "Select case…": "选择算例…",
     "Select SU2 bin…": "选择 SU2 目录…", "Start adjoint optimization": "开始伴随优化",
     "Minimum D-BCE half-width": "D-BCE 最小半宽", "Minimum brush support nodes": "笔刷最少支撑点",
@@ -108,7 +112,9 @@ ZH_TEXT = {
     "Wheel: zoom  ·  Middle drag: pan": "滚轮：缩放  ·  中键拖动：平移",
     "No saved result image. Flow fields open in Results.": "尚无结果图像；流场云图在“结果”页显示。",
     "Run SU2 to display convergence and result files.": "运行 SU2 后显示收敛过程与结果文件。",
+    "Recommended defaults": "推荐默认值",
     "Result file": "结果文件", "Size": "大小", "Attempt": "尝试", "Stage": "阶段", "Accepted": "接受",
+    "Optimization history": "优化历史",
     "Objective": "目标值", "Trust radius": "信赖域半径", "Time (s)": "时间 (s)",
     "Flow field": "流场云图", "Reports / files": "报告 / 文件",
 }
@@ -158,6 +164,8 @@ class MainWindow(QMainWindow):
         self._live_flow_signature: tuple[int, int] | None = None
         self._live_flow_failed_signature: tuple[int, int] | None = None
         self._workflow_completed: set[int] = set()
+        self._last_result_quality: dict | None = None
+        self.default_buttons: dict[str, QPushButton] = {}
         self._build_actions()
         self._build_menu_and_toolbar()
         self._build_central()
@@ -366,6 +374,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "result_display_tabs"):
             self.result_display_tabs.setTabText(0, translated("Flow field"))
             self.result_display_tabs.setTabText(1, translated("Reports / files"))
+        if hasattr(self, "ffd_view"):
+            self.ffd_view.set_language(language)
 
         def translate_item(item: QTreeWidgetItem) -> None:
             source = item.data(0, Qt.ItemDataRole.UserRole + 10)
@@ -381,6 +391,8 @@ class MainWindow(QMainWindow):
                 translate_item(tree.topLevelItem(index))
         if hasattr(self, "editor"):
             self.editor.set_language(language)
+        if self._last_result_quality is not None:
+            self._apply_result_quality(self._last_result_quality)
         if hasattr(self, "mesh_update_button") and hasattr(self, "mesh_generate_button"):
             self._update_mesh_button_state()
         self._update_solver_controls()
@@ -407,6 +419,8 @@ class MainWindow(QMainWindow):
         self.editor.status.connect(self._set_status)
         self.editor.geometryChanged.connect(self._geometry_changed)
         self.editor.airfoilPathChanged.connect(self._airfoil_path_changed)
+        x, upper, lower = self.editor.canvas.current_geometry()
+        self.ffd_view.set_geometry(x, upper, lower)
 
     def _make_solver_page(self) -> QWidget:
         page = QWidget()
@@ -521,6 +535,12 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(4, 4, 4, 4)
+        self.result_quality_banner = QLabel(
+            "Result reliability: waiting for a completed CFD case"
+        )
+        self.result_quality_banner.setWordWrap(True)
+        self.result_quality_banner.setProperty("quality", "waiting")
+        layout.addWidget(self.result_quality_banner)
         self.result_viewer = VTKView(self, allow_rotation=False)
         self.result_viewer.status.connect(self._set_status)
         self.result_viewer.fieldsChanged.connect(self._set_result_fields)
@@ -558,16 +578,22 @@ class MainWindow(QMainWindow):
         layout.addWidget(heading)
         message = QLabel(
             "The direct-flow case is handed to the existing SU2 discrete-adjoint backend. "
-            "CST, compact D-BCE, hybrid and CST → D-BCE relay modes share the same task monitor."
+            "CST, compact D-BCE, hybrid, relay and SU2 native FFD modes share the same task monitor."
         )
         message.setWordWrap(True)
         message.setProperty("muted", True)
         layout.addWidget(message)
+        self.ffd_view = FFDComparisonView(self)
+        self.ffd_view.setMinimumHeight(260)
+        layout.addWidget(self.ffd_view, 3)
+        history_heading = QLabel("Optimization history")
+        history_heading.setProperty("heading", True)
+        layout.addWidget(history_heading)
         self.optimization_history = QTreeWidget()
         self.optimization_history.setHeaderLabels(
             ["Attempt", "Stage", "Accepted", "Objective", "Trust radius", "Time (s)"]
         )
-        layout.addWidget(self.optimization_history, 1)
+        layout.addWidget(self.optimization_history, 2)
         action_row = QHBoxLayout()
         self.optimize_start = QPushButton("Start adjoint optimization")
         self.optimize_start.setProperty("accent", True)
@@ -629,6 +655,15 @@ class MainWindow(QMainWindow):
         outer.addStretch(1)
         return page, form
 
+    def _add_default_button(self, form: QFormLayout, key: str, callback) -> None:
+        button = QPushButton("Recommended defaults")
+        button.setToolTip(
+            "Restore the recommended settings for this page without deleting case files."
+        )
+        button.clicked.connect(callback)
+        self.default_buttons[key] = button
+        form.addRow(button)
+
     def _bce_properties(self) -> QWidget:
         page, form = self._panel("BCE editor")
         label = QLabel("Drag orange control points. Chordwise range stays fixed; vertical range expands in 0.025c steps.")
@@ -637,6 +672,7 @@ class MainWindow(QMainWindow):
         form.addRow(label)
         self.geometry_valid_label = QLabel("Geometry valid")
         form.addRow("State", self.geometry_valid_label)
+        self._add_default_button(form, "airfoil", self._reset_bce_defaults)
         return page
 
     def _mesh_properties(self) -> QWidget:
@@ -687,6 +723,7 @@ class MainWindow(QMainWindow):
             self.farfield_size,
         ):
             widget.valueChanged.connect(self._update_mesh_button_state)
+        self._add_default_button(form, "mesh", self._reset_mesh_defaults)
         return page
 
     def _solver_properties(self) -> QWidget:
@@ -733,6 +770,7 @@ class MainWindow(QMainWindow):
         button.setProperty("accent", True)
         button.clicked.connect(lambda: self._start_backend("solve"))
         form.addRow(button)
+        self._add_default_button(form, "solver", self._reset_solver_defaults)
         return page
 
     def _thread_mode_changed(self, *_args) -> None:
@@ -847,6 +885,7 @@ class MainWindow(QMainWindow):
         self.field_combo.currentTextChanged.connect(self._field_selection_changed)
         self.auto_range.toggled.connect(self._range_mode_changed)
         self._range_mode_changed(True)
+        self._add_default_button(form, "results", self._reset_results_defaults)
         return page
 
     def _update_result_annotations(self, *_args) -> None:
@@ -897,7 +936,10 @@ class MainWindow(QMainWindow):
         su2_layout.addWidget(self.su2_bin, 1)
         su2_layout.addWidget(su2_browse)
         self.parameterization = QComboBox()
-        self.parameterization.addItems(["CST → D-BCE relay", "D-BCE", "CST", "Hybrid"])
+        self.parameterization.addItems([
+            "CST → D-BCE relay", "D-BCE", "CST", "Hybrid", "SU2 native FFD"
+        ])
+        self.parameterization.currentIndexChanged.connect(self._ffd_settings_changed)
         self.objective = QComboBox()
         self.objective.addItems(["Fixed AoA: minimize CD", "Fixed CL: minimize CD"])
         self.deformation_mode = QComboBox()
@@ -910,6 +952,13 @@ class MainWindow(QMainWindow):
         self.bce_variables = _integer(6, 1, 100, 1)
         self.bce_min_half_width = _double(0.05, 0.01, 0.30, 3, 0.005)
         self.bce_min_support_points = _integer(12, 6, 200, 1)
+        self.ffd_chordwise_points = _integer(8, 4, 40, 1)
+        self.ffd_x_margin = _double(0.03, 0.0, 0.5, 3, 0.01)
+        self.ffd_y_margin = _double(0.05, 0.005, 0.5, 3, 0.01)
+        for widget in (
+            self.ffd_chordwise_points, self.ffd_x_margin, self.ffd_y_margin
+        ):
+            widget.valueChanged.connect(self._ffd_settings_changed)
         self.adjoint_iterations = _integer(800, 10, 100000, 100)
         self.adjoint_cfl = _double(50.0, 0.1, 1000.0, 2, 5.0)
         self.target_cl = _double(0.5, -5.0, 5.0, 5, 0.05)
@@ -927,6 +976,9 @@ class MainWindow(QMainWindow):
             ("D-BCE variables", self.bce_variables),
             ("Minimum D-BCE half-width", self.bce_min_half_width),
             ("Minimum brush support nodes", self.bce_min_support_points),
+            ("FFD chordwise points", self.ffd_chordwise_points),
+            ("FFD chordwise margin", self.ffd_x_margin),
+            ("FFD vertical margin", self.ffd_y_margin),
             ("Adjoint iterations", self.adjoint_iterations),
             ("Adjoint CFL", self.adjoint_cfl),
             ("Target CL", self.target_cl),
@@ -936,7 +988,135 @@ class MainWindow(QMainWindow):
         button.setProperty("accent", True)
         button.clicked.connect(self._start_optimization)
         form.addRow(button)
+        self._add_default_button(
+            form, "optimization", self._reset_optimization_defaults
+        )
+        self._ffd_settings_changed()
         return page
+
+    def _ffd_settings_changed(self, *_args) -> None:
+        if not hasattr(self, "ffd_view") or not hasattr(self, "parameterization"):
+            return
+        enabled = self.parameterization.currentIndex() == 4
+        self.ffd_view.set_enabled(enabled)
+        if all(hasattr(self, name) for name in (
+            "ffd_chordwise_points", "ffd_x_margin", "ffd_y_margin"
+        )):
+            self.ffd_view.set_settings(
+                self.ffd_chordwise_points.value(),
+                self.ffd_x_margin.value(),
+                self.ffd_y_margin.value(),
+            )
+
+    @staticmethod
+    def _select_combo_data(combo: QComboBox, value: object) -> None:
+        index = combo.findData(value)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    def _defaults_restored(self, page_zh: str, page_en: str) -> None:
+        message = f"{page_zh}已恢复推荐默认值 / {page_en} recommended defaults restored"
+        self._set_status(message)
+        self._log(message)
+
+    def _reset_bce_defaults(self) -> None:
+        self._select_combo_data(self.editor.constraint_mode, "free")
+        self._select_combo_data(self.editor.sensitivity, 0.8)
+        self._defaults_restored("翼型调整", "Airfoil adjustment")
+
+    def _reset_mesh_defaults(self) -> None:
+        defaults = (
+            (self.surface_points, 100),
+            (self.global_refinement, 1.0),
+            (self.leading_edge_size, 0.0015),
+            (self.trailing_upper_size, 0.0015),
+            (self.trailing_lower_size, 0.0015),
+            (self.wake_refinement, 2.0),
+            (self.y_plus, 1.0),
+            (self.farfield, 20.0),
+            (self.domain_scale, 1.0),
+            (self.growth_ratio, 1.15),
+            (self.bl_thickness, 0.08),
+            (self.farfield_size, 0.4),
+        )
+        for widget, value in defaults:
+            widget.setValue(value)
+        self._update_mesh_button_state()
+        self._defaults_restored("网格生成", "Mesh generation")
+
+    def _reset_solver_defaults(self) -> None:
+        self.solver.setCurrentIndex(0)
+        self.turbulence.setCurrentIndex(0)
+        for widget, value in (
+            (self.mach, 0.15),
+            (self.aoa, 2.0),
+            (self.reynolds, 3_000_000.0),
+            (self.temperature, 288.15),
+            (self.cfl, 5.0),
+            (self.residual_min, -8.0),
+            (self.iterations, 1000),
+            (self.live_contour_interval, 15),
+        ):
+            widget.setValue(value)
+        self._select_combo_data(self.thread_mode, "auto")
+        self.threads.setValue(self.auto_threads)
+        self.live_contour.setChecked(True)
+        self._thread_mode_changed()
+        self._update_live_flow_timer()
+        self._defaults_restored("求解器", "Solver")
+
+    def _reset_results_defaults(self) -> None:
+        self.field_combo.setCurrentText("Mach")
+        self.auto_range.setChecked(True)
+        self.range_min.setValue(0.0)
+        self.range_max.setValue(1.0)
+        self.show_axis.setChecked(True)
+        self._select_combo_data(self.overlay_position, "top_right")
+        self._select_combo_data(self.overlay_text_color, "white")
+        self._select_combo_data(self.axis_color, "orange")
+        self._select_combo_data(self.colormap, "jet")
+        self.show_result_mesh_edges.setChecked(False)
+        self._select_combo_data(self.result_mesh_edge_color, "black")
+        self.show_airfoil_outline.setChecked(True)
+        self._select_combo_data(self.airfoil_outline_color, "white")
+        for widget, checked in (
+            (self.overlay_airfoil, True),
+            (self.overlay_mach, True),
+            (self.overlay_aoa, True),
+            (self.overlay_reynolds, False),
+            (self.overlay_field, True),
+        ):
+            widget.setChecked(checked)
+        self._range_mode_changed(True)
+        self._update_result_annotations()
+        self._update_colormap()
+        self._update_result_mesh_edges()
+        self._update_airfoil_outline()
+        self._defaults_restored("结果显示", "Results display")
+
+    def _reset_optimization_defaults(self) -> None:
+        self.parameterization.setCurrentIndex(0)
+        self.objective.setCurrentIndex(0)
+        self.deformation_mode.setCurrentIndex(0)
+        for widget, value in (
+            (self.min_thickness, 0.005),
+            (self.max_displacement, 0.01),
+            (self.trust_radius, 0.0002),
+            (self.optimization_steps, 6),
+            (self.cst_variables, 12),
+            (self.bce_variables, 6),
+            (self.bce_min_half_width, 0.05),
+            (self.bce_min_support_points, 12),
+            (self.ffd_chordwise_points, 8),
+            (self.ffd_x_margin, 0.03),
+            (self.ffd_y_margin, 0.05),
+            (self.adjoint_iterations, 800),
+            (self.adjoint_cfl, 50.0),
+            (self.target_cl, 0.5),
+        ):
+            widget.setValue(value)
+        self._ffd_settings_changed()
+        self._defaults_restored("伴随优化", "Adjoint optimization")
 
     def _build_output_dock(self) -> None:
         dock = QDockWidget("Output / Convergence Log", self)
@@ -1081,10 +1261,10 @@ class MainWindow(QMainWindow):
         su2_bin = Path(su2_bin_text).expanduser().resolve() if su2_bin_text else self._discover_adjoint_bin()
         if su2_bin is None:
             raise FileNotFoundError("Select a SU2 bin containing CFD, CFD_AD, DOT_AD and DEF executables.")
-        methods = ("relay", "bce", "cst", "hybrid")
+        methods = ("relay", "bce", "cst", "hybrid", "ffd")
         shapes = ("both", "camber", "thickness")
         objective_mode = "fixed_aoa" if self.objective.currentIndex() == 0 else "fixed_lift"
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         config_path = case / "parametric_optimization" / f"qt_study_{stamp}.json"
         target_cl = self.target_cl.value() if objective_mode == "fixed_lift" else None
         prepare_case_config(
@@ -1109,6 +1289,9 @@ class MainWindow(QMainWindow):
                 "bce_variables": self.bce_variables.value(),
                 "bce_min_half_width": self.bce_min_half_width.value(),
                 "bce_min_support_points": self.bce_min_support_points.value(),
+                "ffd_chordwise_points": self.ffd_chordwise_points.value(),
+                "ffd_x_margin": self.ffd_x_margin.value(),
+                "ffd_y_margin": self.ffd_y_margin.value(),
             }
         )
         payload["constraints"].update(
@@ -1118,15 +1301,24 @@ class MainWindow(QMainWindow):
             }
         )
         payload["trust_region"]["initial_radius"] = self.trust_radius.value()
+        payload["trust_region"]["maximum_radius"] = max(
+            payload["trust_region"]["maximum_radius"], self.trust_radius.value()
+        )
         payload["solver"].update(
             {
                 "adjoint_iterations": self.adjoint_iterations.value(),
                 "adjoint_cfl": self.adjoint_cfl.value(),
+                "direct_iterations": max(payload["solver"]["direct_iterations"], self.iterations.value()),
+                "correction_iterations": max(payload["solver"]["correction_iterations"], self.iterations.value()),
                 "threads": self._effective_threads(),
             }
         )
         payload["case"].update(
-            {"mach": self.mach.value(), "reynolds": self.reynolds.value(), "aoa_deg": self.aoa.value()}
+            {
+                "mach": self.mach.value(), "reynolds": self.reynolds.value(),
+                "aoa_deg": self.aoa.value(), "temperature": self.temperature.value(),
+                "initial_cl": None, "initial_cd": None,
+            }
         )
         config_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         return config_path, output
@@ -1139,6 +1331,9 @@ class MainWindow(QMainWindow):
             config_path, output = self._prepare_optimization()
             output.mkdir(parents=True, exist_ok=True)
             self.optimization_output = output
+            self.optimization_history.clear()
+            self._invalidate_workflow_from(4)
+            self.ffd_view.clear_comparison()
             self.optimizer.start(config_path)
         except Exception as exc:
             QMessageBox.critical(self, "Optimization start failed", str(exc))
@@ -1159,14 +1354,34 @@ class MainWindow(QMainWindow):
 
     def _optimizer_finished(self, exit_code: int) -> None:
         self.progress.setRange(0, 100)
-        self.progress.setValue(100 if exit_code == 0 else 0)
+        self.progress.setValue(0)
+        if self.optimizer.canceled:
+            self._set_status("伴随优化已停止 / Adjoint optimization stopped")
+            return
         if exit_code:
             self._set_status(f"Optimization failed (exit {exit_code})")
             QMessageBox.critical(self, "Optimization failed", "See Output / Convergence Log for details.")
             return
-        self._set_status("Adjoint optimization completed")
-        self._set_workflow_completed(4)
         self._load_optimization_history()
+        try:
+            if self.optimization_output is None:
+                raise ValueError("Missing optimization output directory")
+            summary_path = self.optimization_output / "optimization_summary.json"
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            accepted = summary["final"]["accepted_steps"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self._set_status("无法读取优化结果 / Optimization result unavailable")
+            self._log(str(exc))
+            return
+        self.progress.setValue(100)
+        if not accepted:
+            self._invalidate_workflow_from(4)
+            message = "本轮未接受任何候选 / No optimization step accepted"
+            self._set_status(message)
+            self._log(message)
+            return
+        self._set_status("伴随优化完成 / Adjoint optimization completed")
+        self._set_workflow_completed(4)
 
     def _load_optimization_history(self) -> None:
         output = getattr(self, "optimization_output", None)
@@ -1189,6 +1404,12 @@ class MainWindow(QMainWindow):
         final_airfoil = output / "final_airfoil.dat"
         if final_airfoil.is_file():
             self._log(f"Optimized airfoil: {final_airfoil}")
+            initial_airfoil = output / "initial_airfoil.dat"
+            if initial_airfoil.is_file():
+                try:
+                    self.ffd_view.load_comparison(initial_airfoil, final_airfoil)
+                except Exception as exc:
+                    self._log(f"FFD comparison display deferred: {exc}")
 
     def _stop_tasks(self) -> None:
         if self.backend.running:
@@ -1329,6 +1550,8 @@ class MainWindow(QMainWindow):
             if self._mesh_exists and self._meshed_geometry_signature != signature:
                 self._invalidate_workflow_from(1)
             self._update_mesh_button_state()
+        if hasattr(self, "ffd_view"):
+            self.ffd_view.set_geometry(x, upper, lower)
 
     def _airfoil_path_changed(self, path: str) -> None:
         self.current_airfoil = path
@@ -1400,7 +1623,11 @@ class MainWindow(QMainWindow):
             self._solver_stop_pending = False
             self._live_flow_signature = None
             self._live_flow_failed_signature = None
-            self.solver_monitor.start(output / "history.csv")
+            self._last_result_quality = None
+            self._apply_result_quality(None)
+            self.solver_monitor.start(
+                output / "history.csv", residual_target=self.residual_min.value()
+            )
             self.convergence_timer.start()
             if self.live_contour.isChecked():
                 self._update_live_flow_timer()
@@ -1472,6 +1699,8 @@ class MainWindow(QMainWindow):
         else:
             self._set_status(f"Completed: {self.current_case.name}")
         self._log(json.dumps(result.get("last_values", {}), ensure_ascii=False, indent=2))
+        self._last_result_quality = result.get("result_quality")
+        self._apply_result_quality(self._last_result_quality)
         self._populate_results(result)
         mode = result.get("mode")
         if mode in {"mesh", "solve"}:
@@ -1482,11 +1711,25 @@ class MainWindow(QMainWindow):
                 "stopped_after_save": "Stopped after saved output cycle",
                 "stopped": "Stopped immediately",
             }.get(status, "Completed")
-            self.solver_monitor.finish(result.get("last_values", {}), monitor_state)
-            if result.get("ok", True) and status in {"completed", "stopped_after_save"}:
+            self.solver_monitor.finish(
+                result.get("last_values", {}),
+                monitor_state,
+                result.get("convergence"),
+            )
+            trusted = bool(
+                result.get("result_quality", {}).get("trusted_for_comparison")
+            )
+            if trusted:
                 self._set_workflow_completed(2)
                 if result.get("files"):
                     self._set_workflow_completed(3)
+                self._set_status(f"Converged · reliable result: {self.current_case.name}")
+            else:
+                self._invalidate_workflow_from(2)
+                level = result.get("result_quality", {}).get("level", "unknown")
+                self._set_status(
+                    f"CFD finished · result reliability {level}: {self.current_case.name}"
+                )
             self.tabs.setCurrentIndex(3)
         else:
             self.tabs.setCurrentIndex(1)
@@ -1495,6 +1738,50 @@ class MainWindow(QMainWindow):
         self._solver_stop_pending = False
         self._update_solver_controls()
 
+    def _apply_result_quality(self, quality: dict | None) -> None:
+        if not hasattr(self, "result_quality_banner"):
+            return
+        quality = quality or {}
+        level = str(quality.get("level", "waiting"))
+        summary = str(
+            quality.get("summary", "Waiting for a completed CFD convergence assessment.")
+        )
+        labels_en = {
+            "high": "HIGH",
+            "provisional": "PROVISIONAL",
+            "low": "LOW",
+            "invalid": "INVALID",
+            "waiting": "WAITING",
+        }
+        labels_zh = {
+            "high": "高",
+            "provisional": "暂定",
+            "low": "低",
+            "invalid": "无效",
+            "waiting": "等待",
+        }
+        summaries_zh = {
+            "high": "残差与连续气动力稳定性检查均已通过。",
+            "provisional": "残差已达标，但连续气动力稳定窗口尚不完整。",
+            "low": "迭代收敛检查未通过，不建议用于性能对比或优化。",
+            "invalid": "求解未形成可用的完整保存状态。",
+            "waiting": "等待 CFD 求解完成并进行自动判定。",
+        }
+        if self.ui_language == "zh":
+            text = f"结果可信度：{labels_zh.get(level, level)} · {summaries_zh.get(level, summary)}"
+        else:
+            text = f"Result reliability: {labels_en.get(level, level.upper())} · {summary}"
+        warnings = quality.get("warnings") or []
+        scope_note = str(quality.get("scope_note", ""))
+        tooltip = "\n".join(str(item) for item in warnings)
+        if scope_note:
+            tooltip = (tooltip + "\n\n" + scope_note).strip()
+        self.result_quality_banner.setText(text)
+        self.result_quality_banner.setToolTip(tooltip)
+        self.result_quality_banner.setProperty("quality", level)
+        self.result_quality_banner.style().unpolish(self.result_quality_banner)
+        self.result_quality_banner.style().polish(self.result_quality_banner)
+
     def _backend_failed(self, message: str) -> None:
         self.live_flow_timer.stop()
         self.convergence_timer.stop()
@@ -1502,6 +1789,14 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self._set_status("Task failed")
+        if self._active_backend_mode == "solve":
+            self._last_result_quality = {
+                "level": "invalid",
+                "summary": "The solver task failed before a trustworthy result was produced.",
+                "warnings": [message],
+            }
+            self._apply_result_quality(self._last_result_quality)
+            self._invalidate_workflow_from(2)
         self._log("ERROR: " + message)
         self._active_backend_mode = None
         self._solver_paused = False
@@ -1618,7 +1913,14 @@ class MainWindow(QMainWindow):
 
     def _log(self, text: str) -> None:
         if text:
-            self.log_view.appendPlainText(text)
+            rendered: list[str] = []
+            for line in text.splitlines() or [text]:
+                if line.startswith("MESH_PROGRESS|"):
+                    parts = line.split("|", 2)
+                    if len(parts) == 3:
+                        line = f"网格进度 / Mesh progress {parts[1]}% · {parts[2]}"
+                rendered.append(line)
+            self.log_view.appendPlainText("\n".join(rendered))
             scrollbar = self.log_view.verticalScrollBar()
             scrollbar.setValue(scrollbar.maximum())
 

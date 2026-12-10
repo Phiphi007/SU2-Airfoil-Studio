@@ -43,6 +43,9 @@ def test_qt_workspace_and_bce_handoff(application, tmp_path: Path) -> None:
     assert not window.solver_pause_button.isEnabled()
     assert not window.solver_stop_now_button.isEnabled()
     assert not window.solver_stop_saved_button.isEnabled()
+    assert window.result_quality_banner.property("quality") == "waiting"
+    window._log("MESH_PROGRESS|35|优化网格 / Optimize mesh")
+    assert "网格进度 / Mesh progress 35%" in window.log_view.toPlainText()
     assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
         "Airfoil Adjustment", "Mesh Generation", "Solver", "Results", "Adjoint Optimization"
     ]
@@ -66,7 +69,7 @@ def test_qt_workspace_and_bce_handoff(application, tmp_path: Path) -> None:
 def test_qt_adjoint_controls_are_connected(application) -> None:
     window = MainWindow()
     assert window.optimize_start.isEnabled()
-    assert window.parameterization.count() == 4
+    assert window.parameterization.count() == 5
     assert window.deformation_mode.count() == 3
     assert window.optimization_steps.minimum() == 1
     assert window.bce_min_half_width.value() == pytest.approx(0.05)
@@ -124,6 +127,68 @@ def test_qt_adjoint_controls_are_connected(application) -> None:
     assert window.colormap.count() == 6
     window.colormap.setCurrentIndex(window.colormap.findData("viridis"))
     assert window.result_viewer.colormap_name == "viridis"
+    window.parameterization.setCurrentIndex(4)
+    assert window.ffd_view.enabled
+    assert window.ffd_chordwise_points.value() == 8
+    window.ffd_chordwise_points.setValue(10)
+    assert window.ffd_view.chordwise_points == 10
+    window.close()
+    application.processEvents()
+
+
+def test_each_page_restores_recommended_defaults(application) -> None:
+    window = MainWindow()
+    assert set(window.default_buttons) == {
+        "airfoil", "mesh", "solver", "results", "optimization"
+    }
+
+    window.editor.constraint_mode.setCurrentIndex(
+        window.editor.constraint_mode.findData("lock_camber")
+    )
+    window.editor.sensitivity.setCurrentIndex(
+        window.editor.sensitivity.findData(1.5)
+    )
+    window.default_buttons["airfoil"].click()
+    assert window.editor.constraint_mode.currentData() == "free"
+    assert window.editor.sensitivity.currentData() == pytest.approx(0.8)
+
+    window.surface_points.setValue(260)
+    window.global_refinement.setValue(2.5)
+    window.default_buttons["mesh"].click()
+    assert window.surface_points.value() == 100
+    assert window.global_refinement.value() == pytest.approx(1.0)
+    assert window.leading_edge_size.value() == pytest.approx(0.0015)
+
+    window.solver.setCurrentIndex(1)
+    window.mach.setValue(0.8)
+    window.iterations.setValue(5000)
+    window.thread_mode.setCurrentIndex(window.thread_mode.findData("manual"))
+    window.default_buttons["solver"].click()
+    assert window.solver.currentText() == "RANS"
+    assert window.mach.value() == pytest.approx(0.15)
+    assert window.iterations.value() == 1000
+    assert window.thread_mode.currentData() == "auto"
+
+    window.show_axis.setChecked(False)
+    window.show_result_mesh_edges.setChecked(True)
+    window.colormap.setCurrentIndex(window.colormap.findData("viridis"))
+    window.default_buttons["results"].click()
+    assert window.show_axis.isChecked()
+    assert not window.show_result_mesh_edges.isChecked()
+    assert window.colormap.currentData() == "jet"
+    assert window.overlay_position.currentData() == "top_right"
+
+    window.optimization_steps.setValue(20)
+    window.adjoint_cfl.setValue(120.0)
+    window.parameterization.setCurrentIndex(2)
+    window.default_buttons["optimization"].click()
+    assert window.optimization_steps.value() == 6
+    assert window.adjoint_cfl.value() == pytest.approx(50.0)
+    assert window.parameterization.currentIndex() == 0
+
+    window._set_language("zh")
+    assert all(button.text() == "推荐默认值" for button in window.default_buttons.values())
+    assert "推荐默认值" in window.log_view.toPlainText()
     window.close()
     application.processEvents()
 
@@ -181,6 +246,7 @@ def test_mesh_staleness_and_live_solver_monitor(application, tmp_path: Path) -> 
     assert list(window.solver_monitor.lines[0].get_ydata()) == [-3.0, -4.0]
     assert list(window.solver_monitor.lines[1].get_ydata()) == [0.030, 0.025]
     assert list(window.solver_monitor.lines[2].get_ydata()) == [0.20, 0.21]
+    assert "sampling 2/200" in window.solver_monitor.summary.text()
 
     window._solver_is_active = lambda: True
     window.backend.send_control = lambda _command: True
@@ -200,6 +266,14 @@ def test_mesh_staleness_and_live_solver_monitor(application, tmp_path: Path) -> 
     assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
         "翼型调整", "网格生成", "求解器", "结果", "伴随优化"
     ]
+    window._last_result_quality = {
+        "level": "high",
+        "summary": "Residual and aerodynamic-force stability checks passed.",
+        "warnings": [],
+    }
+    window._apply_result_quality(window._last_result_quality)
+    assert window.result_quality_banner.property("quality") == "high"
+    assert "结果可信度：高" in window.result_quality_banner.text()
     window.close()
     application.processEvents()
 

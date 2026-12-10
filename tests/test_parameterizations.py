@@ -10,6 +10,7 @@ from parametric_adjoint.parameterizations import build_direction
 from parametric_adjoint.parameterizations.bce import dictionary
 from parametric_adjoint.parameterizations.common import surface_sides
 from parametric_adjoint.parameterizations.cst import matrix as cst_matrix
+from parametric_adjoint.parameterizations.ffd import make_box, surface_basis
 
 
 def surface(count: int = 161) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -35,7 +36,7 @@ class ParameterizationTests(unittest.TestCase):
 
     def test_all_modes_produce_rms_normalized_descent(self) -> None:
         x, y, gradient = surface()
-        for mode in ("cst", "bce", "hybrid"):
+        for mode in ("cst", "bce", "hybrid", "ffd"):
             cfg = Parameterization(
                 mode=mode, cst_variables=8, bce_variables=4,
                 bce_candidates=300, endpoint_margin=0.02,
@@ -43,6 +44,26 @@ class ParameterizationTests(unittest.TestCase):
             result = build_direction(x, y, gradient, cfg, 1)
             self.assertAlmostEqual(float(np.sqrt(np.mean(result.values ** 2))), 1.0, places=12)
             self.assertLess(float(gradient @ result.values), 0.0)
+
+    def test_ffd_uses_native_control_lattice_and_fixed_end_columns(self) -> None:
+        x, y, gradient = surface()
+        cfg = Parameterization(
+            mode="ffd", shape_mode="both", ffd_chordwise_points=8,
+            ffd_x_margin=0.03, ffd_y_margin=0.05,
+        )
+        result = build_direction(x, y, gradient, cfg, 1)
+        self.assertEqual(result.stage, "ffd")
+        self.assertEqual(result.details["deformation"], "SU2 FFD_CONTROL_POINT_2D")
+        self.assertEqual(result.details["logical_variables"], 12)
+        controls = result.details["native_controls"]
+        self.assertEqual(len(controls), 12)
+        self.assertTrue(all(0 < int(item["i"]) < 7 for item in controls))
+        self.assertTrue(all(int(item["j"]) in (0, 1) for item in controls))
+
+        box = make_box(x, y, 8, 0.03, 0.05)
+        matrix, operations = surface_basis(x, y, box, "camber")
+        self.assertEqual(matrix.shape, (len(x), 6))
+        self.assertTrue(all(len(variable) == 2 for variable in operations))
 
     def test_bce_dictionary_rejects_under_resolved_brushes(self) -> None:
         x, y, _ = surface(81)

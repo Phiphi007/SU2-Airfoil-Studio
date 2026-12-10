@@ -58,9 +58,13 @@ class PortableAPITests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertTrue(result['ok'])
             self.assertFalse(result['residual_target_met'])
+            self.assertEqual(result['convergence']['status'], 'insufficient_history')
+            self.assertEqual(result['result_quality']['level'], 'low')
+            self.assertFalse(result['result_quality']['trusted_for_comparison'])
             self.assertEqual(result['last_values']['CL'], 0.2)
             self.assertIn('progress not JSON', stderr.getvalue())
             self.assertTrue((out / 'api_result.json').is_file())
+            self.assertTrue((out / 'convergence.json').is_file())
             saved = json.loads((out / 'case_request.json').read_text(encoding='utf-8'))
             self.assertEqual(saved['mode'], 'solve')
             self.assertEqual(saved['output_dir'], str(out))
@@ -86,7 +90,7 @@ class PortableAPITests(unittest.TestCase):
                 'mode': 'solve', 'ok': True, 'residual_target_met': False
             }), encoding='utf-8')
             output = root / 'optimization'
-            with self.assertRaisesRegex(api.RequestError, 'residual target'):
+            with self.assertRaisesRegex(api.RequestError, 'force-stability'):
                 api.execute({'mode': 'optimize', 'case_dir': str(case),
                              'output_dir': str(output), 'method': 'cst', 'steps': 1})
             self.assertFalse(output.exists())

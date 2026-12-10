@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 import numpy as np
+from core_modules.history_monitor import assess_convergence
 
 from .config import StudyConfig
 from .constraints import check_geometry
@@ -19,12 +20,13 @@ from .io import (
     json_ready,
     read_adjoint_history,
     read_history,
+    read_mesh_points,
     read_sensitivity,
     write_surface_positions,
 )
 from .parameterizations import build_direction
 from .parameterizations.common import surface_sides
-from .su2 import SU2Runner
+from .su2 import DIRECT_HISTORY_WINDOW, SU2Runner
 
 
 @dataclass
@@ -65,7 +67,8 @@ class AdjointOptimizer:
         aoa: float,
         iterations: int,
         label: str,
-    ) -> tuple[dict[str, float | int], float]:
+        restart_solution: bool = True,
+    ) -> tuple[dict[str, Any], float]:
         cfg = self.runner.direct_config(
             work,
             name=f"{label}.cfg",
@@ -75,29 +78,33 @@ class AdjointOptimizer:
             history=history,
             aoa=aoa,
             iterations=iterations,
+            restart_solution=restart_solution,
         )
         self._emit(f"正问题开始：{label}，AoA={aoa:.7f}°，ITER={iterations}")
         seconds = self.runner.run(self.cfg.executables.cfd, cfg, work, f"{label}.log")
         self._emit(f"正问题完成：{label}，耗时 {seconds:.2f} s")
-        return read_history(work / f"{history}.csv"), seconds
+        path = work / f"{history}.csv"
+        quality = assess_convergence(
+            path, self.cfg.solver.direct_residual_target, window=DIRECT_HISTORY_WINDOW,
+        )
+        quality["passed"] = quality["passed"] and quality["trend"] != "diverging"
+        if not quality["passed"]:
+            self._emit(
+                f"正问题未收敛 / Direct solve did not converge: {label}. "
+                + " ".join(quality["reasons"])
+            )
+        result = read_history(path) if quality["checks"]["history_readable"] else {}
+        return {**result, "quality": quality}, seconds
 
     def _initial_state(self) -> DesignState:
-        if self.cfg.case.initial_cl is not None and self.cfg.case.initial_cd is not None:
-            cd = self.cfg.case.initial_cd
-            cl = self.cfg.case.initial_cl
-            objective = self._objective(cd, cl)
-            return DesignState(
-                self.cfg.case.mesh,
-                self.cfg.case.restart,
-                self.cfg.case.aoa_deg,
-                cl,
-                cd,
-                objective,
-            )
         work = self.cfg.output / "baseline"
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.cfg.case.mesh, work / "mesh.su2")
-        shutil.copy2(self.cfg.case.restart, work / "restart_input.dat")
+        changed = self.runner.operating_conditions_changed()
+        if changed:
+            self._emit("工况已变，从自由来流重算基线 / Operating conditions changed. Recomputing baseline from freestream.")
+        else:
+            shutil.copy2(self.cfg.case.restart, work / "restart_input.dat")
         history, _ = self._direct(
             work,
             mesh="mesh.su2",
@@ -107,7 +114,10 @@ class AdjointOptimizer:
             aoa=self.cfg.case.aoa_deg,
             iterations=self.cfg.solver.direct_iterations,
             label="direct_baseline",
+            restart_solution=not changed,
         )
+        if not history["quality"]["passed"]:
+            raise RuntimeError(f"基线正问题未收敛 / Baseline direct solve did not converge: {work}")
         cd, cl = float(history["cd"]), float(history["cl"])
         return DesignState(
             work / "mesh.su2",
@@ -278,20 +288,23 @@ class AdjointOptimizer:
         cfd_seconds = self.runner.run(
             self.cfg.executables.cfd_ad, cfg, work, f"cfd_ad_{objective.lower()}.log"
         )
+        convergence = read_adjoint_history(work / f"history_adj_{objective.lower()}.csv")
         dot_seconds = self.runner.run(
             self.cfg.executables.dot_ad, cfg, work, f"dot_ad_{objective.lower()}.log"
         )
         self._emit(
             f"{objective} 伴随完成：AD {cfd_seconds:.2f} s，DOT {dot_seconds:.2f} s"
         )
-        convergence = read_adjoint_history(work / f"history_adj_{objective.lower()}.csv")
         convergence.update({
             "cfd_ad_seconds": cfd_seconds,
             "dot_ad_seconds": dot_seconds,
             "total_seconds": cfd_seconds + dot_seconds,
         })
+        sensitivity = read_sensitivity(work / "surface_sens.csv")
+        if not all(np.isfinite(values).all() for values in sensitivity.values()):
+            raise RuntimeError(f"Nonfinite adjoint sensitivity: {work}")
         return (
-            read_sensitivity(work / "surface_sens.csv"),
+            sensitivity,
             cfd_seconds + dot_seconds,
             convergence,
         )
@@ -329,25 +342,64 @@ class AdjointOptimizer:
         displacement: np.ndarray,
         predicted_delta: float,
         lift_slope: float,
+        direction_details: dict[str, Any] | None = None,
+        direction_scale: float | None = None,
     ) -> tuple[DesignState, dict[str, Any]]:
         work = step_dir / "trial"
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy2(state.mesh, work / "mesh_current.su2")
         shutil.copy2(state.restart, work / "restart_flow_current.dat")
-        write_surface_positions(
-            work / "surface_positions.dat",
-            work / "mesh_current.su2",
-            surface,
-            displacement,
-        )
-        deform_cfg = self.runner.deform_config(
-            work, mesh_in="mesh_current.su2", mesh_out="mesh_trial.su2"
-        )
-        self._emit("SU2_DEF 网格形变开始")
-        deform_seconds = self.runner.run(
+        native_ffd = bool(direction_details and direction_details.get("ffd_box"))
+        if native_ffd:
+            if direction_scale is None:
+                raise ValueError("Native FFD deformation requires a direction scale")
+            initialize_cfg = self.runner.ffd_initialize_config(
+                work,
+                mesh_in="mesh_current.su2",
+                mesh_out_stem="mesh_ffd",
+                box_data=direction_details["ffd_box"],
+            )
+            self._emit("SU2_DEF FFD_SETTING：向网格写入原生控制框")
+            initialize_seconds = self.runner.run(
+                self.cfg.executables.deform,
+                initialize_cfg,
+                work,
+                "initialize_ffd.log",
+            )
+            if not (work / "mesh_ffd.su2").is_file():
+                raise RuntimeError("SU2 FFD_SETTING did not create mesh_ffd.su2")
+            deform_cfg = self.runner.ffd_deform_config(
+                work,
+                mesh_in="mesh_ffd.su2",
+                mesh_out="mesh_trial.su2",
+                box_data=direction_details["ffd_box"],
+                controls=direction_details["native_controls"],
+                scale=direction_scale,
+            )
+            self._emit("SU2_DEF 原生 FFD_CONTROL_POINT_2D 网格形变开始")
+        else:
+            initialize_seconds = 0.0
+            write_surface_positions(
+                work / "surface_positions.dat",
+                work / "mesh_current.su2",
+                surface,
+                displacement,
+            )
+            deform_cfg = self.runner.deform_config(
+                work, mesh_in="mesh_current.su2", mesh_out="mesh_trial.su2"
+            )
+            self._emit("SU2_DEF SURFACE_FILE 网格形变开始")
+        deform_seconds = initialize_seconds + self.runner.run(
             self.cfg.executables.deform, deform_cfg, work, "deform.log"
         )
-        self._emit(f"SU2_DEF 完成，耗时 {deform_seconds:.2f} s")
+        self._emit(
+            f"SU2_DEF {'原生 FFD' if native_ffd else '表面位移'}完成，"
+            f"耗时 {deform_seconds:.2f} s"
+        )
+        deformed_points = read_mesh_points(work / "mesh_trial.su2")
+        actual_surface_x = deformed_points[surface["id"], 0]
+        actual_surface_y = deformed_points[surface["id"], 1]
+        actual_displacement = actual_surface_y - surface["y"]
         aoa = state.aoa_deg
         aoa_limited = False
         if self.cfg.objective.mode == "fixed_lift":
@@ -372,7 +424,7 @@ class AdjointOptimizer:
         corrections: list[dict[str, float | int]] = []
         total_direct = direct_seconds
         previous_trim_point: tuple[float, float] | None = None
-        if self.cfg.objective.mode == "fixed_lift":
+        if self.cfg.objective.mode == "fixed_lift" and history["quality"]["passed"]:
             assert self.cfg.objective.target_cl is not None
             assert self.cfg.objective.dcl_dalpha is not None
             for index in range(1, self.cfg.solver.max_cl_corrections + 1):
@@ -412,7 +464,9 @@ class AdjointOptimizer:
                     "dcl_dalpha_used": slope,
                     "seconds": seconds,
                 })
-        cd, cl = float(history["cd"]), float(history["cl"])
+                if not history["quality"]["passed"]:
+                    break
+        cd, cl = float(history.get("cd", math.nan)), float(history.get("cl", math.nan))
         objective = self._objective(cd, cl)
         actual_delta = objective - state.objective
         ratio = actual_delta / predicted_delta if predicted_delta < 0.0 else -math.inf
@@ -423,7 +477,9 @@ class AdjointOptimizer:
         )
         constraint_ok = cl_error <= self.cfg.solver.cl_tolerance
         accepted = bool(
-            actual_delta < 0.0
+            history["quality"]["passed"]
+            and math.isfinite(actual_delta)
+            and actual_delta < 0.0
             and ratio >= self.cfg.trust_region.accept_ratio
             and constraint_ok
         )
@@ -440,14 +496,21 @@ class AdjointOptimizer:
             "accepted": accepted,
             "predicted_delta": predicted_delta,
             "actual_delta": actual_delta,
-            "acceptance_ratio": ratio,
+            "acceptance_ratio": ratio if math.isfinite(ratio) else 0.0,
             "deform_seconds": deform_seconds,
             "direct_seconds": total_direct,
             "corrections": corrections,
             "density_residual": history.get("density_residual"),
+            "direct_quality": history["quality"],
             "cl_error": cl_error,
             "aoa_constraint_active": aoa_limited,
             "constraint_ok": constraint_ok,
+            # Kept out of the flat/JSON history; used to export the exact wall
+            # written by SU2_DEF (which may differ slightly from the analytic
+            # FFD prediction after SU2 continuity handling).
+            "actual_surface_x": actual_surface_x,
+            "actual_surface_y": actual_surface_y,
+            "actual_displacement": actual_displacement,
         }
 
     def _next_radius(self, radius: float, ratio: float, accepted: bool) -> float:
@@ -466,9 +529,10 @@ class AdjointOptimizer:
             f"参数化={self.cfg.parameterization.mode}，目标={self.cfg.objective.mode}，"
             f"计划尝试={self.cfg.steps}"
         )
-        state = self._initial_state()
-        radius = self.cfg.trust_region.initial_radius
         started = time.perf_counter()
+        state = self._initial_state()
+        baseline_seconds = time.perf_counter() - started
+        radius = self.cfg.trust_region.initial_radius
         rows: list[dict[str, Any]] = []
         initial_wall: tuple[np.ndarray, np.ndarray] | None = None
         initial = {
@@ -478,6 +542,7 @@ class AdjointOptimizer:
             "cl": state.cl,
             "cd": state.cd,
             "objective": state.objective,
+            "baseline_seconds": baseline_seconds,
         }
         for attempt in range(1, self.cfg.steps + 1):
             self._emit(
@@ -540,21 +605,25 @@ class AdjointOptimizer:
                 displacement,
                 predicted_delta,
                 lift_slope,
+                direction.details,
+                trial_radius,
             )
             accepted = bool(result["accepted"])
             if accepted:
                 state = trial
+                accepted_x = np.asarray(result["actual_surface_x"], dtype=float)
+                accepted_y = np.asarray(result["actual_surface_y"], dtype=float)
                 self._write_airfoil_dat(
                     self.cfg.output / "final_airfoil.dat",
-                    surface["x"],
-                    surface["y"],
-                    displacement,
+                    accepted_x,
+                    accepted_y,
+                    np.zeros_like(accepted_y),
                 )
                 assert initial_wall is not None
                 self._write_airfoil_comparison(
                     self.cfg.output / "airfoil_comparison.png",
                     initial_wall[0], initial_wall[1],
-                    surface["x"], surface["y"] + displacement,
+                    accepted_x, accepted_y,
                     initial, trial,
                 )
             ratio = float(result["acceptance_ratio"])
@@ -576,6 +645,7 @@ class AdjointOptimizer:
                 "geometry_condition": direction.condition,
                 "adjoint_seconds": adjoint_seconds,
                 "adjoint_convergence": adjoint_convergence,
+                "direct_quality": result["direct_quality"],
                 "selection_seconds": selection_seconds,
                 "deform_seconds": result["deform_seconds"],
                 "direct_seconds": result["direct_seconds"],
@@ -588,9 +658,13 @@ class AdjointOptimizer:
                 "constraint_ok": result["constraint_ok"],
             }
             rows.append(row)
+            detail = (
+                "，正问题未收敛 / direct solve did not converge"
+                if not result["direct_quality"]["passed"] else ""
+            )
             self._emit(
                 f"{'接受' if accepted else '拒绝'}：CD={trial.cd:.9f}，CL={trial.cl:.9f}，"
-                f"实际变化={float(result['actual_delta']):+.6e}，rho={ratio:.3f}"
+                f"实际变化={float(result['actual_delta']):+.6e}，rho={ratio:.3f}{detail}"
             )
             (step_dir / "result.json").write_text(
                 json.dumps(json_ready(row), ensure_ascii=False, indent=2), encoding="utf-8"
@@ -613,6 +687,7 @@ class AdjointOptimizer:
             "configuration": str(self.cfg.source),
             "parameterization": self.cfg.parameterization.mode,
             "objective_mode": self.cfg.objective.mode,
+            "status": "accepted" if state.accepted_steps else "no_accepted_step",
             "initial": initial,
             "final": {
                 "mesh": state.mesh,

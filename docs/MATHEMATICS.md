@@ -198,6 +198,18 @@ $$
 
 ## 4. 与 CST 的关系 / Relation to CST
 
+### SU2 原生二维 FFD / Native SU2 two-dimensional FFD
+
+矩形控制框中的表面点以归一化坐标 $(u,v)$ 表示。弦向次数为 $n$、法向次数为 1 时，第 $(i,j)$ 个控制点竖向位移的表面基为
+
+For normalized box coordinates $(u,v)$, chordwise degree $n$ and normal degree one, the surface basis of a vertical displacement at control point $(i,j)$ is
+
+$$
+\Phi_{ij}(u,v)=\binom{n}{i}u^i(1-u)^{n-i}\binom{1}{j}v^j(1-v)^{1-j}.
+$$
+
+软件将离散伴随表面梯度投影到这些 Bernstein 列上，信赖域决定控制点步长；真正的表面和体网格变形由 SU2 的 `FFD_CONTROL_POINT_2D` 与 `SU2_DEF` 完成。弦向首末控制列固定，从而抑制前缘和后缘漂移。The surface adjoint gradient is projected onto these Bernstein columns and the trust region sets the control-point step. Actual surface and volume-mesh deformation is performed by SU2 through `FFD_CONTROL_POINT_2D` and `SU2_DEF`. The first and last chordwise columns remain fixed to suppress leading- and trailing-edge drift.
+
 CST 的典型基为
 
 A typical CST basis is

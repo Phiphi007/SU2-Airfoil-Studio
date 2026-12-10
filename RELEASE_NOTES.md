@@ -1,6 +1,20 @@
-# V1.0.1 发布说明 / Release Notes
+# 发布说明 / Release Notes
+
+## V1.0.2 · 2026-12-10
+
+- 基线、候选和定升力配平使用直接流收敛检查。发散的伴随结果在梯度投影前拦截。Baseline, trial, and lift-trim solves pass a direct-flow convergence gate. Diverging adjoints stop before gradient projection.
+- 改变工况后从自由来流重算基线。零接受步有单独提示，停止伴随优化会结束 SU2 子进程。Operating-point changes trigger a fresh baseline from freestream. Qt reports zero accepted steps and stops SU2 descendants on cancellation.
+- Windows x64 便携版含 Qt/VTK、Gmsh 和 SU2 8.5.0。实跑 NACA0012 定升力原生 FFD，含基线耗时 63.91 秒，减阻 11.83%，绝对升力误差 7.50×10⁻⁷。The Windows x64 package includes Qt/VTK, Gmsh, and SU2 8.5.0. The fixed-lift NACA0012 FFD case reduced drag by 11.83% in 63.91 s including the baseline, with an absolute lift error of 7.50×10⁻⁷.
+
+[中文实测与使用步骤](README.zh-CN.md#v102-伴随优化实测) · [English validation and walkthrough](README.en.md#v102-adjoint-validation)
+
+## V1.0.1
 
 发布日期 / Release date: **2026-11-23**
+
+## 2026-11-26 native FFD update
+
+- 新增第五种伴随参数化：SU2 原生二维 FFD。Qt 页面叠加显示基准/优化翼型和控制框，可调弦向控制点数及包络边距；普通网格先由 `FFD_SETTING` 写入元数据，再由 `SU2_DEF` 的 `FFD_CONTROL_POINT_2D` 真实变形，并沿用 CST/D-BCE 的信赖域与几何约束。Added a fifth adjoint parameterization: native SU2 2-D FFD. The Qt page overlays baseline/optimized airfoils with the FFD lattice and exposes chordwise point count and box margins. Standard meshes are initialized with `FFD_SETTING`, then deformed with `FFD_CONTROL_POINT_2D` in `SU2_DEF`; trust-region and geometry checks remain shared with CST/D-BCE.
 
 ## 2026-11-23 Qt-only production update
 

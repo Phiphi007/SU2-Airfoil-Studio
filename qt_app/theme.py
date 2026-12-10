@@ -123,6 +123,12 @@ QStatusBar QLabel { color: @STATUS_TEXT@; background: transparent; }
 QSplitter::handle { background: @DIVIDER@; width: 2px; height: 2px; }
 QLabel[heading="true"] { font-size: 12px; font-weight: 700; color: @TEXT@; }
 QLabel[muted="true"] { color: @MUTED@; }
+QLabel[quality] { border: 1px solid @BORDER@; padding: 5px 7px; font-weight: 700; }
+QLabel[quality="waiting"] { color: @MUTED@; background: @PANEL@; }
+QLabel[quality="high"] { color: @TEXT@; background: @SELECTION@; border-color: @ACCENT@; }
+QLabel[quality="provisional"], QLabel[quality="low"], QLabel[quality="invalid"] {
+    color: @DANGER_TEXT@; background: @DANGER_BG@; border-color: @DANGER_BORDER@;
+}
 """
 
 

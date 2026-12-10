@@ -1,7 +1,11 @@
 import json
 import unittest
 import numpy as np
-from core_modules.history_monitor import assess_convergence, read_history_points
+from core_modules.history_monitor import (
+    assess_convergence,
+    assess_result_reliability,
+    read_history_points,
+)
 from core_modules.field_visualizer import read_airfoil_boundary
 from tests.tmp_workspace import workspace_temp_dir
 from tests.test_field_visualizer import _build_appended_vtu
@@ -18,6 +22,9 @@ class CfdDiagnosticTests(unittest.TestCase):
             path.write_text('\n'.join(rows)+'\n', encoding='utf-8')
             result = assess_convergence(path, -8.0)
             self.assertTrue(result['passed'])
+            self.assertEqual(result['status'], 'converged')
+            self.assertEqual(result['trend'], 'improving')
+            self.assertTrue(result['checks']['force_stable'])
             self.assertGreater(result['residual_max']['rms[Rho]'], -8.0)
             self.assertLessEqual(result['residual_final']['rms[Rho]'], -8.0)
 
@@ -29,10 +36,44 @@ class CfdDiagnosticTests(unittest.TestCase):
                 lift = 0.3 + (0.01 if step % 2 else 0.0)
                 rows.append(f'{step},-8.2,{lift},0.02')
             path.write_text('\n'.join(rows)+'\n', encoding='utf-8')
-            self.assertFalse(assess_convergence(path, -8.0)['passed'])
+            unstable = assess_convergence(path, -8.0)
+            self.assertFalse(unstable['passed'])
+            self.assertEqual(unstable['status'], 'force_unstable')
             rows[-1] = '199,-7.9,0.3,0.02'
             path.write_text('\n'.join(rows)+'\n', encoding='utf-8')
             self.assertFalse(assess_convergence(path, -8.0)['passed'])
+
+    def test_reliability_distinguishes_provisional_low_and_high_results(self):
+        base = {
+            'passed': False,
+            'checks': {
+                'residual_target_met': True,
+                'finite_contiguous_window': False,
+            },
+            'reasons': ['Only 80 of 200 samples are available.'],
+        }
+        provisional = assess_result_reliability(
+            base,
+            process_ok=True,
+            run_status='completed',
+            artifacts={'history': True, 'flow_field': True},
+        )
+        self.assertEqual(provisional['level'], 'provisional')
+        self.assertFalse(provisional['trusted_for_optimization'])
+
+        base['checks']['residual_target_met'] = False
+        low = assess_result_reliability(
+            base, process_ok=True, run_status='completed'
+        )
+        self.assertEqual(low['level'], 'low')
+
+        base['passed'] = True
+        base['checks']['finite_contiguous_window'] = True
+        high = assess_result_reliability(
+            base, process_ok=True, run_status='completed'
+        )
+        self.assertEqual(high['level'], 'high')
+        self.assertTrue(high['trusted_for_comparison'])
 
     def test_history_ignores_incomplete_nonfinite_and_already_displayed_rows(self):
         with workspace_temp_dir() as folder:

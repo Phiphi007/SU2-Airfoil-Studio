@@ -43,20 +43,31 @@ class SolverConvergenceMonitor(QWidget):
         self.residuals: list[float] = []
         self.cd: list[float] = []
         self.cl: list[float] = []
+        self.residual_target = -8.0
+        self.stability_window = 200
 
     @property
     def iteration_count(self) -> int:
         return len(self.iterations)
 
-    def start(self, history_path: str | Path) -> None:
+    def start(
+        self,
+        history_path: str | Path,
+        residual_target: float = -8.0,
+        stability_window: int = 200,
+    ) -> None:
         self.history_path = Path(history_path)
+        self.residual_target = float(residual_target)
+        self.stability_window = max(2, int(stability_window))
         self.iterations.clear()
         self.residuals.clear()
         self.cd.clear()
         self.cl.clear()
         for line in self.lines:
             line.set_data([], [])
-        self.summary.setText("Waiting for SU2 history.csv")
+        self.summary.setText(
+            f"Waiting for SU2 history.csv · stability window 0/{self.stability_window}"
+        )
         self.canvas.draw_idle()
 
     def refresh(self) -> int:
@@ -76,20 +87,46 @@ class SolverConvergenceMonitor(QWidget):
             line.set_data(self.iterations, ordinate)
             axis.relim()
             axis.autoscale_view()
+        count = min(len(self.iterations), self.stability_window)
+        if count < self.stability_window:
+            verdict = f"sampling {count}/{self.stability_window}"
+        else:
+            recent_cl = self.cl[-self.stability_window :]
+            recent_cd = self.cd[-self.stability_window :]
+            force_stable = (
+                max(recent_cl) - min(recent_cl) <= 1.0e-4
+                and max(recent_cd) - min(recent_cd) <= 1.0e-5
+            )
+            residual_met = self.residuals[-1] <= self.residual_target
+            if residual_met and force_stable:
+                verdict = "convergence candidate"
+            elif not residual_met:
+                verdict = f"residual > {self.residual_target:g}"
+            else:
+                verdict = "forces unstable"
         self.summary.setText(
             f"Iteration {self.iterations[-1]:,}  |  "
             f"RMS={self.residuals[-1]:.5f}  |  "
-            f"CL={self.cl[-1]:.6f}  |  CD={self.cd[-1]:.6f}"
+            f"CL={self.cl[-1]:.6f}  |  CD={self.cd[-1]:.6f}  |  {verdict}"
         )
         self.canvas.draw_idle()
         return len(points)
 
-    def finish(self, last_values: dict | None = None, state: str = "Completed") -> None:
+    def finish(
+        self,
+        last_values: dict | None = None,
+        state: str = "Completed",
+        assessment: dict | None = None,
+    ) -> None:
         self.refresh()
+        verdict = ""
+        if assessment:
+            status = str(assessment.get("status", "unknown")).replace("_", " ")
+            verdict = f" · verdict: {status}"
         if self.iterations:
-            self.summary.setText(state + "  |  " + self.summary.text())
+            self.summary.setText(state + verdict + "  |  " + self.summary.text())
         elif last_values:
             rendered = "  |  ".join(f"{key}={value}" for key, value in last_values.items())
-            self.summary.setText(state + "  |  " + rendered)
+            self.summary.setText(state + verdict + "  |  " + rendered)
         else:
-            self.summary.setText(state + " without readable convergence history")
+            self.summary.setText(state + verdict + " without readable convergence history")

@@ -14,6 +14,7 @@ import sys
 import uuid
 
 from core_modules.runtime_paths import APP_VERSION, application_root, data_root, resource_root
+from core_modules.history_monitor import assess_convergence, assess_result_reliability
 
 API_VERSION = 1
 VERSION = APP_VERSION
@@ -190,10 +191,37 @@ def execute(request: dict) -> tuple[dict, int]:
                 monitor.close()
     values = read_last_values(output)
     response["last_values"] = values
-    residual = next((values[k] for k in ("rms[Rho]", "RMS_Density", "RMS_Rho", "Res_Density") if k in values), None)
-    # A successful process exit is not evidence of aerodynamic convergence.
-    response["residual_target_met"] = residual <= args.residual_min if residual is not None and mode == "solve" else None
-    response["convergence_note"] = "Process completion is not CFD validation; check residuals, forces, Y+ and mesh independence."
+    if mode == "solve":
+        convergence = assess_convergence(output / "history.csv", args.residual_min)
+        artifacts = {
+            "history": (output / "history.csv").is_file(),
+            "flow_field": (output / "flow.vtu").is_file(),
+            "surface_data": (output / "surface_flow.csv").is_file(),
+        }
+        reliability = assess_result_reliability(
+            convergence,
+            process_ok=bool(response.get("ok")),
+            run_status=str(response.get("status", "failed")),
+            artifacts=artifacts,
+        )
+        response["convergence"] = convergence
+        response["result_quality"] = reliability
+        response["residual_target_met"] = convergence["checks"]["residual_target_met"]
+        response["convergence_note"] = reliability["scope_note"]
+        (output / "convergence.json").write_text(
+            json.dumps(
+                {"convergence": convergence, "result_quality": reliability},
+                ensure_ascii=False,
+                indent=2,
+                allow_nan=False,
+            ),
+            encoding="utf-8",
+        )
+    else:
+        response["residual_target_met"] = None
+        response["convergence_note"] = (
+            "No CFD convergence verdict is produced for mesh/report-only tasks."
+        )
     response["files"] = result_files(output)
     result_path = output / "api_result.json"
     response["files"][result_path.name] = str(result_path)
@@ -239,9 +267,17 @@ def execute_optimization(request: dict) -> tuple[dict, int]:
     baseline = json.loads(result_file.read_text(encoding="utf-8"))
     if baseline.get("mode") != "solve" or baseline.get("ok") is not True:
         raise RequestError("Optimization requires a successful direct CFD case.")
-    if baseline.get("residual_target_met") is not True:
+    convergence = baseline.get("convergence")
+    if isinstance(convergence, dict):
+        direct_case_converged = convergence.get("passed") is True
+    else:
+        # Backward compatibility for cases created before the structured
+        # convergence report existed.
+        direct_case_converged = baseline.get("residual_target_met") is True
+    if not direct_case_converged:
         raise RequestError(
-            "The direct CFD case has not met its residual target. Converge it before optimization."
+            "The direct CFD case has not passed residual and force-stability checks. "
+            "Converge it before optimization."
         )
 
     su2_bin = Path(_resolve_executable("SU2_CFD")).parent

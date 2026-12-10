@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from ..config import Parameterization
-from . import bce, cst
+from . import bce, cst, ffd
 from .common import condition_number, metric_descent, normalize_rms, surface_sides
 
 
@@ -115,6 +115,40 @@ def build_direction(
             "bce_capture": bce_capture,
             "cst": cst_details,
             "bce": bce_details,
+        }
+    elif stage == "ffd":
+        box = ffd.make_box(
+            x, y,
+            cfg.ffd_chordwise_points,
+            cfg.ffd_x_margin,
+            cfg.ffd_y_margin,
+        )
+        matrix, operations = ffd.surface_basis(x, y, box, cfg.shape_mode)
+        direction, capture = metric_descent(matrix, gradient)
+        coefficients = np.linalg.lstsq(matrix, direction, rcond=None)[0]
+        native_controls: list[dict[str, float | int]] = []
+        for coefficient, variable_operations in zip(coefficients, operations):
+            for operation in variable_operations:
+                native_controls.append({
+                    "i": int(operation["i"]),
+                    "j": int(operation["j"]),
+                    "value": float(coefficient) * float(operation["multiplier"]),
+                })
+        details = {
+            "ffd_box": {
+                "tag": box.tag,
+                "x_min": box.x_min,
+                "x_max": box.x_max,
+                "y_min": box.y_min,
+                "y_max": box.y_max,
+                "degree_x": box.degree_x,
+                "control_points": box.control_points,
+            },
+            "native_controls": native_controls,
+            "logical_variables": int(matrix.shape[1]),
+            "native_su2_variables": len(native_controls),
+            "deformation": "SU2 FFD_CONTROL_POINT_2D",
+            "shape_mode": cfg.shape_mode,
         }
     else:
         raise ValueError(f"Unknown parameterization stage: {stage}")

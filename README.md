@@ -7,7 +7,7 @@
 ### Airfoil design · Structured meshing · SU2 CFD · Discrete-adjoint optimization
 
 [![Release](https://img.shields.io/github/v/release/Phiphi007/SU2-Airfoil-Studio?display_name=tag&style=flat-square&color=007ACC)](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/latest)
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows)](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.1)
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows)](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.2)
 [![Tests](https://img.shields.io/github/actions/workflow/status/Phiphi007/SU2-Airfoil-Studio/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/Phiphi007/SU2-Airfoil-Studio/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-555555.svg?style=flat-square)](LICENSE)
 
@@ -27,8 +27,10 @@
 
 <div align="center">
 
-**Legacy BCE interaction · mesh-resolved D-BCE · CST/D-BCE relay · all-quad C-H mesh · live SU2 monitoring**
+**Legacy BCE interaction · mesh-resolved D-BCE · CST/D-BCE/FFD optimization · all-quad C-H mesh · live SU2 monitoring**
 
-[Download V1.0.1](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.1) · [下载 V1.0.1](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.1)
+[Download V1.0.2](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.2) · [下载 V1.0.2](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.2)
+
+[伴随优化实测与操作步骤](README.zh-CN.md#v102-伴随优化实测) · [Adjoint validation and walkthrough](README.en.md#v102-adjoint-validation)
 
 </div>
