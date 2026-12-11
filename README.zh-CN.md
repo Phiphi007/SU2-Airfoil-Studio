@@ -18,9 +18,9 @@
 
 ## 下载与启动
 
-[中英双语使用说明书](docs/MANUAL.md) · [下载 PDF](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/download/v1.0.3/SU2_Airfoil_Studio_User_Manual_V1.0.3.pdf) · [V1.0.3 实算验证](docs/V1.0.3.md)
+[中英双语使用说明书](docs/MANUAL.md) · [下载 PDF](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/download/v1.0.4/SU2_Airfoil_Studio_User_Manual_V1.0.4.pdf) · [Pointwise 实测](docs/POINTWISE_VALIDATION.md) · [D‑BCE 串行验证](docs/V1.0.3.md)
 
-从 [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.3) 下载 `SU2_Airfoil_Studio_V1.0.3_Windows_x64.zip` 和 SHA-256 校验文件。在 PowerShell 中用 `Get-FileHash .\SU2_Airfoil_Studio_V1.0.3_Windows_x64.zip -Algorithm SHA256` 比对哈希，再完整解压并运行 `SU2_Airfoil_Studio_Qt.exe`。
+从 [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.4) 下载 `SU2_Airfoil_Studio_V1.0.4_Windows_x64.zip` 和 SHA-256 校验文件。在 PowerShell 中用 `Get-FileHash .\SU2_Airfoil_Studio_V1.0.4_Windows_x64.zip -Algorithm SHA256` 比对哈希，再完整解压并运行 `SU2_Airfoil_Studio_Qt.exe`。
 
 - 支持 Windows 10/11 x64。
 - 已包含 SU2 8.5.0 正问题、离散伴随及变形工具和 Gmsh。
@@ -87,7 +87,7 @@ Windows 便携版使用 SU2 8.5.0 运行 NACA0012 定升力算例，采用 Euler
 
 ### 1. 工作目录与翼型
 
-启动后先选择工作目录。可以使用内置 NACA 翼型、导入 Selig 顺序 `.dat`，或打开已有 `.su2` 网格进行预览。生成文件写入当前算例目录，源 DAT 不会被覆盖。
+启动后先选择工作目录。可以使用内置 NACA 翼型、导入 Selig 顺序 `.dat`，或使用已有 `.su2` 网格作为求解输入。生成文件写入当前算例目录，源 DAT 不会被覆盖。
 
 ### 2. 旧 BCE 手调
 
@@ -101,7 +101,7 @@ Windows 便携版使用 SU2 8.5.0 运行 NACA0012 定升力算例，采用 Euler
 
 设置每侧采样点、全局加密、前后缘尺寸、Y+、附面层增长率和流场域缩放。网格视图固定为二维，只允许缩放和平移。翼型或网格参数改变时，更新按钮会高亮提示重新生成。生成后应检查前缘分辨率、第一层高度、增长率、块接口、最小 Jacobian 和最大纵横比。
 
-已有 Pointwise/Gmsh `.su2` 网格可在 Qt 中预览。直接流求解使用按当前翼型与设置生成的网格。
+在 Qt 中使用「文件 → 打开 SU2 网格」导入 Pointwise/Gmsh 外部网格，再选择翼面和远场标记即可直接求解。详见[中英双语说明书](docs/MANUAL.md)。
 
 ### 5. 求解器
 

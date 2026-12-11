@@ -99,6 +99,12 @@ def prepare_case_config(
         raise FileNotFoundError(f"Expected mesh.su2 and run.cfg in {case_dir}")
     restart = _restart(case_dir)
     last = _last_result(case_dir)
+    wall_marker = "airfoil"
+    quality_file = case_dir / "mesh_quality.json"
+    if quality_file.is_file():
+        quality = json.loads(quality_file.read_text(encoding="utf-8-sig"))
+        if quality.get("imported_mesh"):
+            wall_marker = quality["wall_marker"]
     suffix = ".exe" if os.name == "nt" else ""
     payload: dict[str, Any] = {
         "output": str((case_dir / "parametric_optimization" / mode).resolve()),
@@ -115,7 +121,7 @@ def prepare_case_config(
             "restart": str(restart.resolve()),
             "direct_template": str(template.resolve()),
             "adjoint_template": str(template.resolve()),
-            "marker": "airfoil",
+            "marker": wall_marker,
             "aoa_deg": config_number(template, "AOA", 2.0),
             "mach": config_number(template, "MACH_NUMBER", None),
             "reynolds": config_number(template, "REYNOLDS_NUMBER", None),

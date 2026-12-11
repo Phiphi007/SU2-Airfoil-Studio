@@ -1,5 +1,6 @@
 """Import native 2-D SU2 meshes without moving or regenerating their nodes."""
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 import json
 import shutil
@@ -13,6 +14,20 @@ class ImportedMesh:
     cells: list
     markers: dict
     stamp: tuple
+
+    @cached_property
+    def bounds(self):
+        return self.nodes.min(axis=0), self.nodes.max(axis=0)
+
+    def is_closed_wall(self, marker):
+        if marker not in self.markers:
+            return False
+        try:
+            points, _ = self.wall(marker)
+        except ValueError:
+            return False
+        lower, upper = self.bounds
+        return bool(np.all(points.min(axis=0) > lower) and np.all(points.max(axis=0) < upper))
 
     def wall(self, marker):
         if marker not in self.markers:
@@ -138,7 +153,8 @@ BC_WIDTH={'MARKER_EULER':1,'MARKER_HEATFLUX':2,'MARKER_ISOTHERMAL':2,'MARKER_FAR
 
 
 def boundary_config(mesh, wall_marker, farfield_markers, *, cfg='', wall_type='ADIABATIC', temperature=300., solver=None):
-    if wall_marker not in mesh.markers: raise ValueError('请明确选择翼型壁面标记。')
+    if not mesh.is_closed_wall(wall_marker):
+        raise ValueError('请选择流场域内闭合的翼面标记。 / Select a closed airfoil wall inside the domain.')
     assignments={}; lines=[]
     if cfg:
         pending=''
@@ -164,7 +180,7 @@ def boundary_config(mesh, wall_marker, farfield_markers, *, cfg='', wall_type='A
         if pending.strip():raise ValueError('边界配置存在未闭合的定义。')
     else:
         far=[v.strip() for v in farfield_markers.split(',') if v.strip()]
-        if len(far)!=len(set(far)) or wall_marker in far or set(far)|{wall_marker}!=set(mesh.markers):
+        if not far or len(far)!=len(set(far)) or wall_marker in far or set(far)|{wall_marker}!=set(mesh.markers):
             raise ValueError('每个边界必须恰好分配一次：选择一个翼型壁面，其余远场标记用逗号分隔；复杂边界请读入.cfg。')
         key={'SLIP':'MARKER_EULER','ADIABATIC':'MARKER_HEATFLUX','ISOTHERMAL':'MARKER_ISOTHERMAL'}[wall_type]
         value=wall_marker if key=='MARKER_EULER' else f'{wall_marker}, {0. if wall_type=="ADIABATIC" else temperature:.12g}'
@@ -192,11 +208,21 @@ def corner_metrics(points):
 
 def stage_mesh(mesh, output, wall_marker):
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
+    wall,edges=mesh.wall(wall_marker)
     source = mesh.path.stat()
     if mesh.stamp != (source.st_size, source.st_mtime_ns):
         raise ValueError('网格文件已更改，请重新导入。')
-    if mesh.path.resolve()!=(output/'mesh.su2').resolve():shutil.copy2(mesh.path,output/'mesh.su2')
-    wall,edges=mesh.wall(wall_marker)
+    target = output / 'mesh.su2'
+    if mesh.path != target.resolve():
+        temporary = output / '.mesh.su2.tmp'
+        try:
+            shutil.copy2(mesh.path, temporary)
+            source = mesh.path.stat()
+            if mesh.stamp != (source.st_size, source.st_mtime_ns):
+                raise ValueError('网格文件已更改，请重新导入。')
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
     preview=[];scores=[];angles=[];triangle_count=0
     for kind in (5,9):
         connectivity = [ids for cell_kind,ids in mesh.cells if cell_kind == kind]

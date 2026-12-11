@@ -1,14 +1,16 @@
 # SU2 Airfoil Studio 使用说明书 / User Manual
 
-**V1.0.3 · Windows x64 · Qt 6 / VTK**
+**V1.0.4 · Windows x64 · Qt 6 / VTK**
 
 本说明书从首次启动讲到翼型导出。应用面向二维翼型的手动设计、C–H 结构网格、SU2 流场求解和离散伴随优化。
 
 This manual covers the workflow from first launch to airfoil export. The application supports manual 2D airfoil design, structured C–H meshing, SU2 flow simulation, and discrete-adjoint optimization.
 
+V1.0.4 的 Qt 便携版与源码版均可使用外部网格直接求解。 / Direct external-mesh solving is available in both the V1.0.4 Qt portable and source builds.
+
 ## 1. 启动与工作区 / Launch and workspace
 
-1. 从 [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.3) 下载 Windows x64 ZIP，完整解压，再双击 `SU2_Airfoil_Studio_Qt.exe`。保留同目录的 `_internal` 和 `solvers`。便携版已带 Qt、VTK、Gmsh 和 SU2 8.5.0。
+1. 从 [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.4) 下载 Windows x64 ZIP，完整解压，再双击 `SU2_Airfoil_Studio_Qt.exe`。保留同目录的 `_internal` 和 `solvers`。便携版已带 Qt、VTK、Gmsh 和 SU2 8.5.0。
 
    Download the Windows x64 ZIP from GitHub Releases, extract the entire folder, and open `SU2_Airfoil_Studio_Qt.exe`. Keep `_internal` and `solvers` beside the executable. Qt, VTK, Gmsh, and SU2 8.5.0 are included.
 
@@ -24,7 +26,7 @@ This manual covers the workflow from first launch to airfoil export. The applica
 
 ![手调 BCE 的翼型与三条控制曲线 / Manual BCE airfoil and three control curves](images/v1.0.1/01_airfoil_design.png)
 
-*界面示意取自较早的 Qt 版。以 V1.0.3 的控件名称为准。 / Interface illustration from an earlier Qt build. Follow the V1.0.3 control names in this manual.*
+*界面示意取自较早的 Qt 版。以本说明书中的控件名称为准。 / Interface illustration from an earlier Qt build. Follow the control names in this manual.*
 
 1. 保留启动时的尖后缘 NACA0012，或用 **导入并拟合 DAT / Import DAT** 载入自己的翼型。常用 DAT 排列从后缘经上表面到前缘，再沿下表面回到后缘。
 
@@ -50,9 +52,29 @@ This manual covers the workflow from first launch to airfoil export. The applica
 
    For RANS, check target Y+, boundary-layer growth, and thickness. After meshing, review node and cell counts, minimum cell angle, and scaled Jacobian. Switch between full-domain and near-airfoil views. Scroll to zoom and middle-drag to pan. Regenerate after changing geometry or mesh settings.
 
-3. **文件 → 打开 SU2 网格 / File → Open SU2 mesh** 会在 Qt 中预览外部二维网格。Qt 的 **运行 CFD / Run CFD** 会按当前翼型和设置生成网格。需要用外部网格直接求解时，可调用 SU2 并提供与 `MARKER_TAG` 对应的边界配置。
+### 使用 Pointwise 导出的网格 / Use a Pointwise export
 
-   Use **File → Open SU2 mesh** to preview an external 2D mesh in Qt. **Run CFD** builds a mesh from the active airfoil and current settings. To solve on an external mesh, run SU2 with boundary settings matching the mesh's `MARKER_TAG` entries.
+1. 在 Pointwise 选择 SU2 求解器格式和二维导出。将完整翼型轮廓分配到一个边界标记，例如 `airfoil`。给远场分配一个或多个独立标记。导出 ASCII `.su2`。Qt 支持单区二维三角形、四边形或两者混合网格。
+
+   Select the SU2 solver format and export a 2D ASCII `.su2` file from Pointwise. Assign the complete airfoil loop to one marker, such as `airfoil`. Give the farfield one or more separate markers. Qt accepts single-zone 2D meshes with triangles, quadrilaterals, or both.
+
+2. 在 Qt 中选择 **文件 → 打开 SU2 网格 / File → Open SU2 mesh**。在 **网格生成 / Mesh Generation** 右侧的 **外部 SU2 网格 / External SU2 mesh** 中选择 **翼面标记 / Wing wall marker**，并勾选其余 **远场标记 / Farfield markers**。翼面需为域内的一个闭合轮廓。每个标记都要有明确的边界角色。
+
+   Choose **File → Open SU2 mesh**. In the **External SU2 mesh** panel on **Mesh Generation**, select the **Wing wall marker** and check the remaining **Farfield markers**. The wall must form one closed airfoil loop inside the domain. Assign a role to every marker.
+
+3. **壁面条件 / Wall condition** 默认随求解器选择。Euler 使用滑移壁面，RANS 默认使用绝热无滑移壁面。若需 RANS 等温壁面，选对应选项并输入 K 为单位的壁温。确认状态显示 **外部网格已就绪 / External mesh ready**。
+
+   The default **Wall condition** follows the solver. Euler uses a slip wall. RANS defaults to an adiabatic no-slip wall. For a RANS isothermal wall, select that option and enter the wall temperature in kelvin. Confirm **External mesh ready**.
+
+4. 在 **求解器 / Solver** 检查 **网格来源 / Mesh source** 显示导入的文件名。设置 Mach、攻角、雷诺数、CFL 和迭代上限后，点击 **运行 CFD / Run CFD**。算例目录保留原始网格的逐字节副本 `mesh.su2`，`run.cfg` 记录翼面和远场映射。网格坐标按米解释，弦向沿 x 轴。点击 **切换到生成网格 / Use generated mesh** 可返回内置 C–H 网格工作流。
+
+   In **Solver**, check that **Mesh source** shows the imported filename. Set Mach, AoA, Reynolds number, CFL and the iteration limit, then click **Run CFD**. The case stores a byte-for-byte mesh copy as `mesh.su2` and the boundary assignments in `run.cfg`. Coordinates are interpreted in metres with the chord along x. Choose **Use generated mesh** to return to the built-in C–H workflow.
+
+5. 在 **结果 / Results** 查看 VTU 云图、翼面轮廓和收敛判定。若网格重导出并覆盖了原文件，先重新导入再运行。Qt 的边界面板覆盖单翼型外流场的翼面和远场条件。
+
+   In **Results**, review the VTU contour, airfoil outline, and convergence verdict. If you overwrite the source mesh with a new export, import it again before solving. The Qt boundary panel supports wall and farfield conditions for external flow over one airfoil.
+
+[NACA2412 Pointwise 实算 / Pointwise NACA2412 validation](POINTWISE_VALIDATION.md)
 
 ## 4. 求解器与收敛 / Solver and convergence
 

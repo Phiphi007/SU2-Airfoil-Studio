@@ -1,5 +1,13 @@
 # 发布说明 / Release Notes
 
+## V1.0.4
+
+- Qt 支持导入单区二维 `.su2` 网格，在界面中指定翼面和远场标记，并保留原始网格直接运行 SU2。The Qt app imports single-zone 2D `.su2` meshes, assigns wall and farfield markers in the UI, and runs SU2 on an exact copy of the input mesh.
+- 壁面支持按求解器自动设置，以及 Euler 滑移、RANS 绝热和 RANS 等温条件。Wall choices include solver defaults, Euler slip, RANS adiabatic, and RANS isothermal conditions.
+- 附中英双语说明书和 NACA2412 Pointwise 实测。三组试算均完成，末段密度残差未达到 −8。Includes the bilingual manual and Pointwise NACA2412 results. All three validation runs completed, with final density residuals above −8.
+
+[中英双语说明书 / Bilingual manual](docs/MANUAL.md) · [Pointwise 实测 / Validation](docs/POINTWISE_VALIDATION.md)
+
 ## V1.0.3
 
 - Qt/VTK Windows x64 便携版与完整中英双语说明书。Qt/VTK portable build for Windows x64 with a complete Chinese/English manual.

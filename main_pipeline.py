@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from core_modules import (
     mesh_architect,
     post_analyzer,
     su2_driver,
+    su2_mesh_import,
     yplus_calc,
 )
 
@@ -135,46 +137,42 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         print("[1/1] 正在从已有 SU2 CSV 生成报告 / Building report from existing SU2 CSV...")
         return post_analyzer.generate_report(output_dir, language=args.language)
 
-    print("[1/5] 正在清洗翼型并统一为尖后缘 / Cleaning airfoil and enforcing a sharp trailing edge...")
-    processed = airfoil_processor.process_airfoil(
-        args.airfoil,
-        surface_point_count=args.surface_points,
-    )
-    x_coord, y_coord = processed.x, processed.y
-    chord = float(x_coord.max() - x_coord.min())
-
-    # 未显式给速度时，使用理想气体声速 a=sqrt(gamma*R*T) 从 Mach 换算。
-    velocity = args.velocity or args.mach * math.sqrt(1.4 * 287.05 * args.temperature)
-    kinematic_viscosity = args.nu or velocity * chord / args.reynolds
-
-    print("[2/5] 正在计算目标 Y+ 对应的第一层高度 / Computing first-layer height for target Y+...")
-    wall = yplus_calc.estimate_wall_spacing(
-        velocity, chord, kinematic_viscosity, args.y_plus
-    )
-    print(
-        f"      Re={wall.reynolds_number:.6g}, Cf={wall.skin_friction_coefficient:.4e}, "
-        f"delta_y={wall.first_layer_height:.4e} m"
-    )
-
-    print("[3/5] 正在生成 Pointwise 风格多块 C-H 四边形网格 / Generating Pointwise-style multi-block C-H mesh...")
-    mesh_path = mesh_architect.generate_mesh(
-        x_coord,
-        y_coord,
-        wall.first_layer_height,
-        output_dir=output_dir,
-        farfield_chords=args.farfield,
-        domain_scale=args.domain_scale,
-        boundary_layer_thickness_pct=args.boundary_layer_thickness,
-        growth_ratio=args.growth_ratio,
-        wall_size_pct=args.wall_size,
-        farfield_size_pct=args.farfield_size,
-        global_refinement=args.global_refinement,
-        leading_edge_size_pct=args.leading_edge_size,
-        trailing_upper_size_pct=args.trailing_upper_size,
-        trailing_lower_size_pct=args.trailing_lower_size,
-        wake_refinement=args.wake_refinement,
-        show_gui=args.show_gmsh,
-    )
+    external = getattr(args, "external_mesh", None)
+    imported_parameters = {}
+    if external:
+        print("[1/5] 正在检查外部 SU2 网格 / Validating the external SU2 mesh...")
+        mesh = su2_mesh_import.read_mesh(external["path"])
+        if external.get("stamp") is not None and tuple(external["stamp"]) != mesh.stamp:
+            raise ValueError("导入后网格已更改，请重新导入。 / Mesh changed on disk. Import it again.")
+        marker = external["wall_marker"]
+        wall_type = external.get("wall_type", "AUTO")
+        if wall_type == "AUTO":
+            wall_type = "SLIP" if args.solver == "EULER" else "ADIABATIC"
+        print("[2/5] 正在验证翼面及外边界映射 / Validating wall and outer boundary mappings...")
+        boundary = su2_mesh_import.boundary_config(
+            mesh, marker, ",".join(external.get("farfield_markers", [])),
+            wall_type=wall_type,
+            temperature=external.get("wall_temperature", 300.0), solver=args.solver,
+        )
+        wall_points, _ = mesh.wall(marker)
+        left = float(wall_points[:, 0].min())
+        chord = float(wall_points[:, 0].max()) - left
+        imported_parameters = {
+            "IMPORTED_BOUNDARY_CONFIG": boundary,
+            "REFERENCE_AREA": chord,
+            "REFERENCE_ORIGIN_X": left + 0.25 * chord,
+        }
+        print("[3/5] 直接使用导入网格 / Using the imported mesh without remeshing...")
+        su2_mesh_import.stage_mesh(mesh, output_dir, marker)
+        mesh_path = output_dir / "mesh.su2"
+        (output_dir / "case_settings.json").write_text(json.dumps({
+            "case_name": mesh.path.stem,
+            "mach": args.mach,
+            "aoa": args.aoa,
+            "reynolds": args.reynolds,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        mesh_path, chord = _generate_airfoil_mesh(args, output_dir)
     print(f"      网格 / Mesh: {mesh_path}")
 
     parameters = {
@@ -196,6 +194,7 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         "TEMPERATURE": args.temperature,
         "ITERATIONS": args.iterations,
         "MUSCL_TURB": "YES" if args.solver == "RANS" else "NO",
+        **imported_parameters,
     }
     run_config = su2_driver.generate_config(
         parameters,
@@ -221,6 +220,31 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
 
     print("[5/5] 正在生成 SU2 气动报告 / Generating SU2 aerodynamic report...")
     return post_analyzer.generate_report(output_dir, language=args.language)
+
+
+def _generate_airfoil_mesh(args: argparse.Namespace, output_dir: Path) -> tuple[Path, float]:
+    print("[1/5] 正在清洗翼型并统一为尖后缘 / Cleaning airfoil and enforcing a sharp trailing edge...")
+    processed = airfoil_processor.process_airfoil(args.airfoil, surface_point_count=args.surface_points)
+    chord = float(processed.x.max() - processed.x.min())
+    velocity = args.velocity or args.mach * math.sqrt(1.4 * 287.05 * args.temperature)
+    kinematic_viscosity = args.nu or velocity * chord / args.reynolds
+    print("[2/5] 正在计算目标 Y+ 对应的第一层高度 / Computing first-layer height for target Y+...")
+    wall = yplus_calc.estimate_wall_spacing(velocity, chord, kinematic_viscosity, args.y_plus)
+    print(
+        f"      Re={wall.reynolds_number:.6g}, Cf={wall.skin_friction_coefficient:.4e}, "
+        f"delta_y={wall.first_layer_height:.4e} m"
+    )
+    print("[3/5] 正在生成多块 C-H 四边形网格 / Generating multi-block C-H mesh...")
+    path = mesh_architect.generate_mesh(
+        processed.x, processed.y, wall.first_layer_height,
+        output_dir=output_dir, farfield_chords=args.farfield, domain_scale=args.domain_scale,
+        boundary_layer_thickness_pct=args.boundary_layer_thickness, growth_ratio=args.growth_ratio,
+        wall_size_pct=args.wall_size, farfield_size_pct=args.farfield_size,
+        global_refinement=args.global_refinement, leading_edge_size_pct=args.leading_edge_size,
+        trailing_upper_size_pct=args.trailing_upper_size, trailing_lower_size_pct=args.trailing_lower_size,
+        wake_refinement=args.wake_refinement, show_gui=args.show_gmsh,
+    )
+    return path, chord
 
 
 def validate_args(args: argparse.Namespace) -> None:

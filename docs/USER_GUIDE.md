@@ -1,6 +1,6 @@
 # SU2 Airfoil Studio 使用教程 / User Guide
 
-V1.0.3 的 Qt 全流程说明、截图及练习见[中英双语使用说明书](MANUAL.md)。See the [bilingual user manual](MANUAL.md) for the V1.0.3 Qt workflow, illustrations, and full exercise.
+V1.0.4 的 Qt 全流程说明、截图及练习见[中英双语使用说明书](MANUAL.md)。See the [bilingual user manual](MANUAL.md) for the V1.0.4 Qt workflow, illustrations, and full exercise.
 
 ## 1. 安装与首次启动 / Installation and first launch
 
@@ -109,10 +109,10 @@ The application provides two starting points:
 ### 导入外部 `.su2` 网格 / Import an external `.su2` mesh
 
 1. 在 Pointwise/Gmsh 中完成二维网格并写好标记。Create the grid and markers externally.
-2. 在 Qt 中选择“文件 → 打开 SU2 网格”预览。In Qt, use File → Open SU2 mesh to preview it.
-3. 核对翼面、远场/入口/出口标记名称。Verify wall and farfield/inlet/outlet markers.
+2. 在 Qt 中选择“文件 → 打开 SU2 网格”。In Qt, choose File → Open SU2 mesh.
+3. 在右侧选一个闭合翼面标记，勾选其余远场标记。默认由 Euler/RANS 选择滑移或绝热，也可为 RANS 设置等温壁面。Select one closed airfoil wall and check the remaining farfield markers. The solver selects a slip or adiabatic wall by default. An isothermal wall is available for RANS.
 4. 使用内嵌网格视图检查方向和局部密度。Inspect orientation and density in the embedded view.
-5. Qt 的“运行 CFD”按当前翼型与设置生成网格。外部网格求解时，可直接调用 SU2 并配置对应边界。Qt's Run CFD builds a mesh from the active airfoil and settings. To solve on an external grid, run SU2 with matching boundary conditions.
+5. 确认求解器页显示导入文件名，点击“运行 CFD”。算例目录保留原网格副本和边界配置。“切换到生成网格”可恢复内置网格流程。Confirm the imported filename on the Solver page and click Run CFD. The case stores the original mesh copy and boundary assignments. Use generated mesh returns to the built-in workflow.
 
 ## 5. 求解设置 / Solver settings
 

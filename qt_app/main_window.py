@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -45,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from core_modules.runtime_paths import APP_VERSION, data_root
 from core_modules.runtime_paths import resource_root
+from core_modules.su2_mesh_import import ImportedMesh, read_mesh
 from parametric_adjoint.bridge import prepare_case_config
 from qt_app import QT_FRONTEND_VERSION
 from qt_app.airfoil_editor import AirfoilEditor
@@ -117,6 +120,21 @@ ZH_TEXT = {
     "Optimization history": "优化历史",
     "Objective": "目标值", "Trust radius": "信赖域半径", "Time (s)": "时间 (s)",
     "Flow field": "流场云图", "Reports / files": "报告 / 文件",
+    "External SU2 mesh": "外部 SU2 网格", "Use generated mesh": "切换到生成网格",
+    "Wing wall marker": "翼面标记", "Farfield markers": "远场标记",
+    "Select the wing wall…": "请选择翼面标记…",
+    "Wall condition": "壁面条件", "Wall temperature [K]": "壁温 [K]",
+    "Automatic by solver": "按求解器自动设置", "Euler slip wall": "Euler 滑移壁面",
+    "RANS adiabatic wall": "RANS 绝热壁面", "RANS isothermal wall": "RANS 等温壁面",
+    "Mesh source": "网格来源", "Generated from current airfoil": "从当前翼型生成",
+    "Boundary setup required": "需要设置边界",
+    "External mesh ready": "外部网格已就绪",
+    "Select a closed airfoil wall inside the domain.": "请选择流场域内闭合的翼面标记。",
+    "Assign every remaining marker to the farfield.": "请将其余标记全部分配给远场。",
+    "Choose a wall condition compatible with the selected solver.": "请选择与当前求解器兼容的壁面条件。",
+    "Mesh source changed": "网格来源已更改",
+    "Open SU2 mesh": "导入 SU2 网格", "Mesh import failed": "网格导入失败",
+    "Reset boundary assignments": "恢复默认边界设置",
 }
 
 
@@ -157,6 +175,8 @@ class MainWindow(QMainWindow):
         self._meshed_geometry_signature: str | None = None
         self._meshed_settings_signature: tuple | None = None
         self._mesh_exists = False
+        self.external_mesh: ImportedMesh | None = None
+        self._external_request: dict | None = None
         self._active_backend_mode: str | None = None
         self._active_backend_output: Path | None = None
         self._solver_paused = False
@@ -355,7 +375,7 @@ class MainWindow(QMainWindow):
                 action.setProperty("i18n_source", source)
             action.setText(translated(str(source)))
         for combo in self.findChildren(QComboBox):
-            if combo is self.language_combo:
+            if combo in (self.language_combo, self.external_wall_marker):
                 continue
             sources = self._combo_sources.setdefault(
                 id(combo), [combo.itemText(index) for index in range(combo.count())]
@@ -393,8 +413,7 @@ class MainWindow(QMainWindow):
             self.editor.set_language(language)
         if self._last_result_quality is not None:
             self._apply_result_quality(self._last_result_quality)
-        if hasattr(self, "mesh_update_button") and hasattr(self, "mesh_generate_button"):
-            self._update_mesh_button_state()
+        self._validate_external_boundaries()
         self._update_solver_controls()
 
     def _build_central(self) -> None:
@@ -504,6 +523,13 @@ class MainWindow(QMainWindow):
         heading.setProperty("heading", True)
         top.addWidget(heading)
         top.addStretch(1)
+        self.mesh_import_button = QPushButton("Open SU2 mesh…")
+        self.mesh_import_button.clicked.connect(self._open_mesh_file)
+        top.addWidget(self.mesh_import_button)
+        self.mesh_use_generated_button = QPushButton("Use generated mesh")
+        self.mesh_use_generated_button.clicked.connect(self._use_generated_mesh)
+        self.mesh_use_generated_button.hide()
+        top.addWidget(self.mesh_use_generated_button)
         self.mesh_update_button = QPushButton("Generate mesh")
         self.mesh_update_button.setProperty("accent", True)
         self.mesh_update_button.clicked.connect(lambda: self._start_backend("mesh"))
@@ -677,6 +703,42 @@ class MainWindow(QMainWindow):
 
     def _mesh_properties(self) -> QWidget:
         page, form = self._panel("C-H structured mesh")
+        self.generated_mesh_panel = form.parentWidget()
+        self.external_mesh_panel = QGroupBox("External SU2 mesh")
+        boundary_form = QFormLayout(self.external_mesh_panel)
+        self.external_mesh_file = QLabel()
+        self.external_mesh_file.setProperty("i18n_source", "")
+        self.external_mesh_counts = QLabel()
+        self.external_mesh_counts.setProperty("i18n_source", "")
+        self.external_wall_marker = QComboBox()
+        self.external_farfield = QListWidget()
+        self.external_farfield.setMaximumHeight(145)
+        self.external_wall_type = QComboBox()
+        for label, value in (
+            ("Automatic by solver", "AUTO"), ("Euler slip wall", "SLIP"),
+            ("RANS adiabatic wall", "ADIABATIC"), ("RANS isothermal wall", "ISOTHERMAL"),
+        ):
+            self.external_wall_type.addItem(label, value)
+        self.external_wall_temperature = _double(300.0, 1.0, 3000.0, 2, 1.0)
+        self.external_mesh_feedback = QLabel()
+        self.external_mesh_feedback.setProperty("i18n_source", "")
+        self.external_mesh_feedback.setWordWrap(True)
+        boundary_form.addRow(self.external_mesh_file)
+        boundary_form.addRow(self.external_mesh_counts)
+        boundary_form.addRow("Wing wall marker", self.external_wall_marker)
+        boundary_form.addRow("Farfield markers", self.external_farfield)
+        boundary_form.addRow("Wall condition", self.external_wall_type)
+        boundary_form.addRow("Wall temperature [K]", self.external_wall_temperature)
+        boundary_form.addRow(self.external_mesh_feedback)
+        reset_boundaries = QPushButton("Reset boundary assignments")
+        reset_boundaries.clicked.connect(self._reset_external_boundaries)
+        boundary_form.addRow(reset_boundaries)
+        self.external_wall_marker.currentIndexChanged.connect(self._external_wall_changed)
+        self.external_farfield.itemChanged.connect(self._validate_external_boundaries)
+        self.external_wall_type.currentIndexChanged.connect(self._validate_external_boundaries)
+        self.external_wall_temperature.valueChanged.connect(self._validate_external_boundaries)
+        page.layout().insertWidget(0, self.external_mesh_panel)
+        self.external_mesh_panel.hide()
         self.surface_points = _integer(100, 50, 800, 10)
         self.global_refinement = _double(1.0, 0.05, 10.0, 2, 0.05)
         self.leading_edge_size = _double(0.0015, 0.0001, 0.05, 5, 0.0001)
@@ -730,6 +792,11 @@ class MainWindow(QMainWindow):
         page, form = self._panel("SU2 direct solver")
         self.solver = QComboBox()
         self.solver.addItems(["RANS", "EULER"])
+        self.solver.currentIndexChanged.connect(self._validate_external_boundaries)
+        self.solver_mesh_source = QLabel()
+        self.solver_mesh_source.setProperty("i18n_source", "")
+        self.solver_mesh_source.setWordWrap(True)
+        form.addRow("Mesh source", self.solver_mesh_source)
         self.turbulence = QComboBox()
         self.turbulence.addItems(["SA", "SST"])
         self.mach = _double(0.15, 0.001, 5.0, 4, 0.01)
@@ -766,10 +833,10 @@ class MainWindow(QMainWindow):
             form.addRow(label, widget)
         form.addRow(self.live_contour)
         self._thread_mode_changed()
-        button = QPushButton("Run CFD")
-        button.setProperty("accent", True)
-        button.clicked.connect(lambda: self._start_backend("solve"))
-        form.addRow(button)
+        self.solver_run_button = QPushButton("Run CFD")
+        self.solver_run_button.setProperty("accent", True)
+        self.solver_run_button.clicked.connect(lambda: self._start_backend("solve"))
+        form.addRow(self.solver_run_button)
         self._add_default_button(form, "solver", self._reset_solver_defaults)
         return page
 
@@ -1350,8 +1417,6 @@ class MainWindow(QMainWindow):
     def _optimizer_running_changed(self, running: bool) -> None:
         self.optimize_start.setEnabled(not running)
         self.optimize_stop.setEnabled(running)
-        self.action_mesh.setEnabled(not running and not self.backend.running)
-        self.action_solve.setEnabled(not running and not self.backend.running)
         self.action_stop.setEnabled(running or self.backend.running)
         self._update_mesh_button_state()
         if not running:
@@ -1431,17 +1496,133 @@ class MainWindow(QMainWindow):
             self.workdir_edit.setText(path)
 
     def _open_mesh_file(self) -> None:
+        if self.backend.running or self.optimizer.running:
+            return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open SU2 mesh", self.workdir_edit.text(), "SU2 mesh (*.su2);;All files (*)"
+            self, self._mesh_text("Open SU2 mesh"), self.workdir_edit.text(), "SU2 mesh (*.su2)"
         )
         if not path:
             return
         try:
-            self.mesh_viewer.load_su2(path)
-            self._mark_mesh_current()
-            self.tabs.setCurrentIndex(1)
+            self._import_external_mesh(path)
         except Exception as exc:
-            QMessageBox.critical(self, "Mesh display failed", str(exc))
+            QMessageBox.critical(self, self._mesh_text("Mesh import failed"), str(exc))
+
+    def _mesh_text(self, text: str) -> str:
+        return ZH_TEXT.get(text, text) if self.ui_language == "zh" else text
+
+    def _import_external_mesh(self, path: str | Path) -> None:
+        mesh = read_mesh(path)
+        self.mesh_viewer.load_mesh(mesh, case_metadata={"airfoil": mesh.path.stem})
+        self.external_mesh = mesh
+        self.external_mesh_file.setText(mesh.path.name)
+        self.external_mesh_file.setToolTip(str(mesh.path))
+        self._invalidate_workflow_from(1)
+        self._reset_external_boundaries()
+        self.tabs.setCurrentIndex(1)
+        if self._external_request is not None:
+            self.mesh_viewer.fit_airfoil()
+        self._log(f"已导入外部网格 / Imported external mesh: {mesh.path}")
+
+    def _reset_external_boundaries(self) -> None:
+        mesh = self.external_mesh
+        if mesh is None:
+            return
+        self.external_wall_marker.blockSignals(True)
+        self.external_wall_marker.clear()
+        self.external_wall_marker.addItem(self._mesh_text("Select the wing wall…"), None)
+        self.external_farfield.blockSignals(True)
+        self.external_farfield.clear()
+        defaults = []
+        for marker, edges in mesh.markers.items():
+            self.external_wall_marker.addItem(marker, marker)
+            item = QListWidgetItem(f"{marker}  ({len(edges):,})")
+            item.setData(Qt.ItemDataRole.UserRole, marker)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.external_farfield.addItem(item)
+            if marker.casefold() in {"airfoil", "wing", "wall"} and mesh.is_closed_wall(marker):
+                defaults.append(self.external_wall_marker.count() - 1)
+        if len(defaults) == 1:
+            self.external_wall_marker.setCurrentIndex(defaults[0])
+        self.external_wall_marker.blockSignals(False)
+        self.external_farfield.blockSignals(False)
+        self.external_wall_type.setCurrentIndex(0)
+        self.external_wall_temperature.setValue(300.0)
+        self._external_wall_changed()
+
+    def _external_wall_changed(self, *_args) -> None:
+        if self.external_mesh is None:
+            return
+        marker = self.external_wall_marker.currentData()
+        self.external_farfield.blockSignals(True)
+        for index in range(self.external_farfield.count()):
+            item = self.external_farfield.item(index)
+            is_wall = item.data(Qt.ItemDataRole.UserRole) == marker
+            item.setHidden(is_wall)
+            item.setCheckState(Qt.CheckState.Unchecked if is_wall else Qt.CheckState.Checked)
+        self.external_farfield.blockSignals(False)
+        self.mesh_viewer.set_mesh_wall(
+            self.external_mesh, marker if self.external_mesh.is_closed_wall(marker) else None
+        )
+        self._validate_external_boundaries()
+
+    def _validate_external_boundaries(self, *_args) -> None:
+        mesh = self.external_mesh
+        previous = self._external_request
+        self._external_request = None
+        self.external_mesh_panel.setVisible(mesh is not None)
+        self.generated_mesh_panel.setVisible(mesh is None)
+        self.mesh_use_generated_button.setVisible(mesh is not None)
+        if mesh is None:
+            self.solver_mesh_source.setText(self._mesh_text("Generated from current airfoil"))
+        else:
+            self.external_wall_marker.setItemText(0, self._mesh_text("Select the wing wall…"))
+            self.external_mesh_counts.setText(
+                f"{len(mesh.nodes):,} {'节点' if self.ui_language == 'zh' else 'nodes'}  /  "
+                f"{len(mesh.cells):,} {'单元' if self.ui_language == 'zh' else 'cells'}"
+            )
+            wall = self.external_wall_marker.currentData()
+            farfield = [
+                item.data(Qt.ItemDataRole.UserRole)
+                for item in (self.external_farfield.item(i) for i in range(self.external_farfield.count()))
+                if item.checkState() == Qt.CheckState.Checked
+            ]
+            wall_type = self.external_wall_type.currentData()
+            self.external_wall_temperature.setEnabled(wall_type == "ISOTHERMAL")
+            effective_wall = wall_type
+            if wall_type == "AUTO":
+                effective_wall = "SLIP" if self.solver.currentText() == "EULER" else "ADIABATIC"
+            temperature = self.external_wall_temperature.value()
+            error = None
+            if not mesh.is_closed_wall(wall):
+                error = "Select a closed airfoil wall inside the domain."
+            elif set(farfield) != set(mesh.markers) - {wall} or not farfield:
+                error = "Assign every remaining marker to the farfield."
+            elif (effective_wall == "SLIP") != (self.solver.currentText() == "EULER"):
+                error = "Choose a wall condition compatible with the selected solver."
+            state = "Boundary setup required" if error else "External mesh ready"
+            self.external_mesh_feedback.setText(self._mesh_text(error or state))
+            if error is None:
+                self._external_request = {
+                    "path": str(mesh.path), "stamp": list(mesh.stamp),
+                    "wall_marker": wall, "farfield_markers": farfield,
+                    "wall_type": effective_wall, "wall_temperature": temperature,
+                }
+            self.solver_mesh_source.setText(f"{mesh.path.name} — {self._mesh_text(state)}")
+            if previous != self._external_request:
+                self._invalidate_workflow_from(2)
+            self._set_workflow_completed(1)
+        self._update_mesh_button_state()
+
+    def _use_generated_mesh(self) -> None:
+        if self.backend.running or self.optimizer.running:
+            return
+        self.external_mesh = None
+        self._mesh_exists = False
+        self.mesh_viewer.clear()
+        self._invalidate_workflow_from(1)
+        self._validate_external_boundaries()
+        self._set_status(self._mesh_text("Mesh source changed"))
 
     def _open_vtu_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1510,9 +1691,12 @@ class MainWindow(QMainWindow):
             self._mesh_exists
             and self._meshed_settings_signature != self._mesh_settings_signature()
         )
-        if geometry_stale or settings_stale:
+        if self.external_mesh is None and (geometry_stale or settings_stale):
             self._invalidate_workflow_from(1)
-        if not self._mesh_exists:
+        if self.external_mesh is not None:
+            source = "External SU2 mesh"
+            enabled = accent = False
+        elif not self._mesh_exists:
             source = "Generate mesh"
             enabled = True
             accent = True
@@ -1530,6 +1714,14 @@ class MainWindow(QMainWindow):
             accent = False
         text = ZH_TEXT.get(source, source) if getattr(self, "ui_language", "en") == "zh" else source
         busy = self.backend.running or self.optimizer.running
+        self.action_mesh.setEnabled(not busy and self.external_mesh is None)
+        self.action_open_mesh.setEnabled(not busy)
+        self.mesh_import_button.setEnabled(not busy)
+        self.mesh_use_generated_button.setEnabled(not busy)
+        self.external_mesh_panel.setEnabled(not busy)
+        can_solve = not busy and (self.external_mesh is None or self._external_request is not None)
+        self.action_solve.setEnabled(can_solve)
+        self.solver_run_button.setEnabled(can_solve)
         for button in (self.mesh_update_button, self.mesh_generate_button):
             button.setText(text)
             button.setProperty("accent", accent)
@@ -1552,7 +1744,7 @@ class MainWindow(QMainWindow):
         self._set_workflow_completed(0)
         if signature != self._geometry_signature:
             self._geometry_signature = signature
-            if self._mesh_exists and self._meshed_geometry_signature != signature:
+            if self.external_mesh is None and self._mesh_exists and self._meshed_geometry_signature != signature:
                 self._invalidate_workflow_from(1)
             self._update_mesh_button_state()
         if hasattr(self, "ffd_view"):
@@ -1586,12 +1778,14 @@ class MainWindow(QMainWindow):
             "residual_min": self.residual_min.value(),
             "iterations": self.iterations.value(),
             "threads": self._effective_threads(),
-            "language": "zh",
+            "language": self.ui_language,
         }
 
     def _start_backend(self, mode: str) -> None:
         if self.backend.running or self.optimizer.running:
             QMessageBox.warning(self, "Busy", "Wait for or stop the current task first.")
+            return
+        if self.external_mesh is not None and (mode != "solve" or self._external_request is None):
             return
         workdir = Path(self.workdir_edit.text()).expanduser()
         workdir.mkdir(parents=True, exist_ok=True)
@@ -1605,21 +1799,25 @@ class MainWindow(QMainWindow):
                 f"Select a work directory with at least {required_gib:.1f} GiB free.",
             )
             return
-        try:
-            airfoil = self.editor.ensure_exported()
-        except Exception as exc:
-            QMessageBox.critical(self, "Airfoil export failed", str(exc))
-            return
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        source = {}
+        if self.external_mesh is not None:
+            source["external_mesh"] = self._external_request
+        else:
+            try:
+                source["airfoil"] = self.editor.ensure_exported()
+            except Exception as exc:
+                QMessageBox.critical(self, "Airfoil export failed", str(exc))
+                return
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         output = workdir / f"Qt_{mode}_{stamp}"
         self._active_backend_mode = mode
         self._active_backend_output = output
         request = {
             "api_version": 1,
             "mode": mode,
-            "airfoil": airfoil,
             "output_dir": str(output),
             "parameters": self._parameters(),
+            **source,
         }
         self._log("REQUEST " + json.dumps(request, ensure_ascii=False))
         self.progress.setRange(0, 0)
@@ -1682,8 +1880,6 @@ class MainWindow(QMainWindow):
         )
 
     def _running_changed(self, running: bool) -> None:
-        self.action_mesh.setEnabled(not running and not self.optimizer.running)
-        self.action_solve.setEnabled(not running and not self.optimizer.running)
         self.action_stop.setEnabled(running or self.optimizer.running)
         self._update_mesh_button_state()
         self._update_solver_controls()
@@ -1708,7 +1904,7 @@ class MainWindow(QMainWindow):
         self._apply_result_quality(self._last_result_quality)
         self._populate_results(result)
         mode = result.get("mode")
-        if mode in {"mesh", "solve"}:
+        if mode in {"mesh", "solve"} and self.external_mesh is None:
             self._mark_mesh_current()
         if mode == "solve":
             self.convergence_timer.stop()
@@ -1826,7 +2022,7 @@ class MainWindow(QMainWindow):
                 mesh_path = path
             if path.name.lower() == "flow.vtu":
                 flow_path = path
-        if mesh_path is not None:
+        if mesh_path is not None and self.external_mesh is None:
             try:
                 self.mesh_viewer.load_su2(mesh_path)
             except Exception as exc:

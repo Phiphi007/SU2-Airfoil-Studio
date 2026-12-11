@@ -1,0 +1,285 @@
+{
+  "solver": "SU2 8.5.0",
+  "mesh": {
+    "source": "https://github.com/traviscarrigan/SU2-NACA2412-CGrid/tree/bbc12666222100a6892e456112ff8a14df6350a1",
+    "file": "naca2412.su2",
+    "sha256": "8d09ff5a40a10d8e74eeea2bdae206a401af7380cd609f3df26779afac3d4044",
+    "nodes": 27500,
+    "quadrilaterals": 27200,
+    "wall_marker": "airfoil",
+    "farfield_marker": "farfield",
+    "wall_edges": 100,
+    "farfield_edges": 500
+  },
+  "runs": [
+    {
+      "case": "RANS-SA backend",
+      "mach": 0.15,
+      "aoa_deg": 4,
+      "cfl": 5,
+      "wall_seconds": 262.3688833,
+      "last_values": {
+        "Time_Iter": 0.0,
+        "Outer_Iter": 0.0,
+        "Inner_Iter": 3499.0,
+        "rms[Rho]": -5.490815716,
+        "rms[RhoU]": -1.293832799,
+        "rms[RhoV]": -1.895382234,
+        "rms[RhoE]": 0.4226198193,
+        "rms[nu]": -5.25361397,
+        "RefForce": 1370.008498,
+        "CD": 0.01715840852,
+        "CL": 0.6786609352,
+        "CSF": 0.0,
+        "CMx": 0.0,
+        "CMy": 0.0,
+        "CMz": 0.05164212169,
+        "CFx": -0.03022438221,
+        "CFy": 0.6782046613,
+        "CFz": 0.0,
+        "CEff": 39.55267381,
+        "Buffet": 0.008474585736
+      },
+      "convergence": {
+        "window": 200,
+        "samples": 200,
+        "valid_rows": 3500,
+        "invalid_rows": 0,
+        "discontinuities": 0,
+        "target": -8.0,
+        "cl_tolerance": 0.0001,
+        "cd_tolerance": 1e-05,
+        "passed": false,
+        "status": "residual_not_met",
+        "trend": "improving",
+        "checks": {
+          "history_readable": true,
+          "finite_contiguous_window": true,
+          "residual_target_met": false,
+          "force_stable": false
+        },
+        "reasons": [
+          "The final checked residual is above target -8.",
+          "CL range=0.00486 (limit 0.0001); CD range=0.000286 (limit 1e-05)."
+        ],
+        "last_iteration": 3499,
+        "cl_range": 0.004862799000000084,
+        "cd_range": 0.00028648334000000095,
+        "residual_max": {
+          "rms[Rho]": -5.292864039,
+          "rms[RhoU]": -1.287748025,
+          "rms[RhoV]": -1.864757624,
+          "rms[RhoE]": 0.4567077015,
+          "rms[nu]": -5.253611929
+        },
+        "residual_final": {
+          "rms[Rho]": -5.490815716,
+          "rms[RhoU]": -1.293832799,
+          "rms[RhoV]": -1.895382234,
+          "rms[RhoE]": 0.4226198193,
+          "rms[nu]": -5.25361397
+        },
+        "all_residuals_checked": false,
+        "checked_residuals": [
+          "rms[Rho]"
+        ],
+        "residual_change": -0.12077048899999987,
+        "residual_slope_per_100": -0.08877187004987622
+      },
+      "result_quality": {
+        "level": "low",
+        "summary": "The iterative convergence checks did not pass.",
+        "trusted_for_comparison": false,
+        "trusted_for_optimization": false,
+        "checks": {
+          "process_complete": true,
+          "iterative_convergence": false,
+          "artifact_history": true,
+          "artifact_flow_field": true,
+          "artifact_surface_data": true
+        },
+        "warnings": [
+          "The final checked residual is above target -8.",
+          "CL range=0.00486 (limit 0.0001); CD range=0.000286 (limit 1e-05)."
+        ],
+        "scope_note": "This verdict covers iterative convergence only; mesh independence, model-form uncertainty, and experimental validation are separate checks."
+      }
+    },
+    {
+      "case": "Euler Qt",
+      "mach": 0.3,
+      "aoa_deg": 2,
+      "cfl": 4,
+      "wall_seconds": 411.62607520000165,
+      "last_values": {
+        "CD": 0.002290204788,
+        "CEff": 212.9742018,
+        "CFx": -0.01473357818,
+        "CFy": 0.4875373367,
+        "CFz": 0.0,
+        "CL": 0.4877545366,
+        "CMx": 0.0,
+        "CMy": 0.0,
+        "CMz": 0.05424958224,
+        "CSF": 0.0,
+        "Inner_Iter": 6199.0,
+        "Outer_Iter": 0.0,
+        "RefForce": 6383.475,
+        "Time_Iter": 0.0,
+        "rms[RhoE]": 1.372795052,
+        "rms[RhoU]": -0.6959007297,
+        "rms[RhoV]": -1.398104552,
+        "rms[Rho]": -4.453003251
+      },
+      "convergence": {
+        "all_residuals_checked": false,
+        "cd_range": 3.5004627000000035e-05,
+        "cd_tolerance": 1e-05,
+        "checked_residuals": [
+          "rms[Rho]"
+        ],
+        "checks": {
+          "finite_contiguous_window": true,
+          "force_stable": false,
+          "history_readable": true,
+          "residual_target_met": false
+        },
+        "cl_range": 0.00012170150000001545,
+        "cl_tolerance": 0.0001,
+        "discontinuities": 0,
+        "invalid_rows": 0,
+        "last_iteration": 6199,
+        "passed": false,
+        "reasons": [
+          "The residual is increasing over the final stability window.",
+          "CL range=0.000122 (limit 0.0001); CD range=3.5e-05 (limit 1e-05)."
+        ],
+        "residual_change": 0.30583144399999984,
+        "residual_final": {
+          "rms[RhoE]": 1.372795052,
+          "rms[RhoU]": -0.6959007297,
+          "rms[RhoV]": -1.398104552,
+          "rms[Rho]": -4.453003251
+        },
+        "residual_max": {
+          "rms[RhoE]": 1.376907118,
+          "rms[RhoU]": -0.6796854423,
+          "rms[RhoV]": -1.398104552,
+          "rms[Rho]": -4.453003251
+        },
+        "residual_slope_per_100": 0.16578924858748983,
+        "samples": 200,
+        "status": "diverging",
+        "target": -8.0,
+        "trend": "diverging",
+        "valid_rows": 6200,
+        "window": 200
+      },
+      "result_quality": {
+        "checks": {
+          "artifact_flow_field": true,
+          "artifact_history": true,
+          "artifact_surface_data": true,
+          "iterative_convergence": false,
+          "process_complete": true
+        },
+        "level": "low",
+        "scope_note": "This verdict covers iterative convergence only; mesh independence, model-form uncertainty, and experimental validation are separate checks.",
+        "summary": "The iterative convergence checks did not pass.",
+        "trusted_for_comparison": false,
+        "trusted_for_optimization": false,
+        "warnings": [
+          "The residual is increasing over the final stability window.",
+          "CL range=0.000122 (limit 0.0001); CD range=3.5e-05 (limit 1e-05)."
+        ]
+      }
+    },
+    {
+      "case": "Euler Qt rerun",
+      "mach": 0.5,
+      "aoa_deg": 2,
+      "cfl": 25,
+      "wall_seconds": 1090.3558008,
+      "last_values": {
+        "CD": 0.001655139151,
+        "CEff": 357.9197039,
+        "CFx": -0.01902057228,
+        "CFy": 0.5921038,
+        "CFz": 0.0,
+        "CL": 0.5924069148,
+        "CMx": 0.0,
+        "CMy": 0.0,
+        "CMz": 0.06878733622,
+        "CSF": 0.0,
+        "Inner_Iter": 9999.0,
+        "Outer_Iter": 0.0,
+        "RefForce": 17731.875,
+        "Time_Iter": 0.0,
+        "rms[RhoE]": -0.8798323988,
+        "rms[RhoU]": -3.192138078,
+        "rms[RhoV]": -3.930238833,
+        "rms[Rho]": -5.419606062
+      },
+      "convergence": {
+        "all_residuals_checked": false,
+        "cd_range": 1.8671930000001107e-06,
+        "cd_tolerance": 1e-05,
+        "checked_residuals": [
+          "rms[Rho]"
+        ],
+        "checks": {
+          "finite_contiguous_window": true,
+          "force_stable": true,
+          "history_readable": true,
+          "residual_target_met": false
+        },
+        "cl_range": 7.655340000001232e-05,
+        "cl_tolerance": 0.0001,
+        "discontinuities": 0,
+        "invalid_rows": 0,
+        "last_iteration": 9999,
+        "passed": false,
+        "reasons": [
+          "The residual is increasing over the final stability window."
+        ],
+        "residual_change": 0.2825586769999999,
+        "residual_final": {
+          "rms[RhoE]": -0.8798323988,
+          "rms[RhoU]": -3.192138078,
+          "rms[RhoV]": -3.930238833,
+          "rms[Rho]": -5.419606062
+        },
+        "residual_max": {
+          "rms[RhoE]": -0.8126829845,
+          "rms[RhoU]": -3.174867733,
+          "rms[RhoV]": -3.913449326,
+          "rms[Rho]": -5.398183067
+        },
+        "residual_slope_per_100": 0.13637147248188702,
+        "samples": 200,
+        "status": "diverging",
+        "target": -8.0,
+        "trend": "diverging",
+        "valid_rows": 10000,
+        "window": 200
+      },
+      "result_quality": {
+        "checks": {
+          "artifact_flow_field": true,
+          "artifact_history": true,
+          "artifact_surface_data": true,
+          "iterative_convergence": false,
+          "process_complete": true
+        },
+        "level": "low",
+        "scope_note": "This verdict covers iterative convergence only; mesh independence, model-form uncertainty, and experimental validation are separate checks.",
+        "summary": "The iterative convergence checks did not pass.",
+        "trusted_for_comparison": false,
+        "trusted_for_optimization": false,
+        "warnings": [
+          "The residual is increasing over the final stability window."
+        ]
+      }
+    }
+  ]
+}

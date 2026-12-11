@@ -42,6 +42,49 @@ class PortableAPITests(unittest.TestCase):
             with self.assertRaises(api.RequestError):
                 api.parse_request({'output_dir': str(root)})
 
+    def test_external_mesh_staging_never_calls_generator(self):
+        from tests.test_su2_mesh_import import ring
+
+        with workspace_temp_dir() as root:
+            mesh = root / 'custom.su2'
+            ring(mesh)
+            mesh.write_text(mesh.read_text(encoding='utf-8').replace(
+                'NMARK= 2', 'NMARK= 3'
+            ).replace(
+                'MARKER_TAG= outer_pw\nMARKER_ELEMS= 4\n3 0 1\n3 1 2\n3 2 3\n3 3 0',
+                'MARKER_TAG= upwind\nMARKER_ELEMS= 2\n3 0 1\n3 1 2\n'
+                'MARKER_TAG= downwind\nMARKER_ELEMS= 2\n3 2 3\n3 3 0',
+            ), encoding='utf-8')
+            out = root / 'case'
+            request = {
+                'mode': 'mesh', 'output_dir': str(out),
+                'external_mesh': {'path': str(mesh), 'wall_marker': 'wing_pw',
+                                  'farfield_markers': ['upwind', 'downwind']},
+                'parameters': {'solver': 'EULER'},
+            }
+            with patch('main_pipeline.mesh_architect.generate_mesh', side_effect=AssertionError('remesh')):
+                result, code = api.execute(request)
+            self.assertEqual(code, 0, result.get('error'))
+            self.assertEqual(mesh.read_bytes(), (out / 'mesh.su2').read_bytes())
+            config = (out / 'run.cfg').read_text(encoding='utf-8')
+            self.assertIn('MARKER_EULER= ( wing_pw )', config)
+            self.assertIn('MARKER_FAR= ( upwind, downwind )', config)
+            self.assertIn('MARKER_PLOTTING= ( wing_pw )', config)
+            self.assertNotIn('( airfoil )', config)
+
+            request['output_dir'] = str(root / 'missing_boundary')
+            request['external_mesh']['farfield_markers'] = ['upwind']
+            result, code = api.execute(request)
+            self.assertEqual(code, 1)
+            self.assertFalse((root / 'missing_boundary' / 'run.cfg').exists())
+
+            request['output_dir'] = str(root / 'changed')
+            request['external_mesh']['stamp'] = [0, 0]
+            result, code = api.execute(request)
+            self.assertEqual(code, 1)
+            self.assertIn('Mesh changed on disk', result['error']['message'])
+            self.assertFalse((root / 'changed' / 'mesh.su2').exists())
+
     def test_json_stdout_excludes_progress_and_marks_nonconvergence(self):
         with workspace_temp_dir() as root:
             out = root / 'case'

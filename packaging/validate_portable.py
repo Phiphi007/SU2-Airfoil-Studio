@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,9 +18,11 @@ def main() -> None:
     import pefile
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=ROOT / 'portable_release' / 'SU2_Airfoil_Studio_Qt')
+    parser.add_argument('--validation-root', type=Path, default=ROOT / 'build' / 'portable' / 'validation')
+    parser.add_argument('--external-mesh', type=Path, help='Pointwise NACA2412 test mesh.')
     args = parser.parse_args()
     source = args.source.resolve()
-    target = ROOT / 'build' / 'portable' / 'validation' / (uuid.uuid4().hex[:8] + ' 中文路径 with spaces')
+    target = args.validation_root.resolve() / (uuid.uuid4().hex[:8] + ' 中文路径 with spaces')
     app = target / 'Copied App'
     app.mkdir(parents=True)
     for name in ('AutoFoilCLI.exe', 'SU2_Airfoil_Studio_Qt.exe'):
@@ -72,6 +75,26 @@ def main() -> None:
                                        'parameters': {'language': 'zh'}}).stdout)
     assert report['ok'] and report['residual_target_met'] is None
     results['checks'].append('report-only mode regenerates Chinese report without solving')
+    if args.external_mesh:
+        mesh = args.external_mesh.resolve()
+        external = target / 'Pointwise case'
+        solved = json.loads(invoke(['run'], {
+            'mode': 'solve', 'output_dir': str(external),
+            'external_mesh': {'path': str(mesh), 'wall_marker': 'airfoil', 'farfield_markers': ['farfield']},
+            'parameters': {'solver': 'EULER', 'mach': .3, 'aoa': 2., 'iterations': 4, 'language': 'en'},
+        }).stdout)
+        assert solved['ok'] and solved['last_values']
+        assert solved['result_quality']['trusted_for_comparison'] is False
+        assert (external / 'flow.vtu').is_file() and (external / 'surface_flow.csv').is_file()
+        original = hashlib.sha256(mesh.read_bytes()).hexdigest()
+        assert original == hashlib.sha256((external / 'mesh.su2').read_bytes()).hexdigest()
+        config = (external / 'run.cfg').read_text(encoding='utf-8')
+        assert 'MARKER_EULER= ( airfoil )' in config and 'MARKER_FAR= ( farfield )' in config
+        assert 'Generating multi-block' not in (external / 'api_run.log').read_text(encoding='utf-8')
+        quality = json.loads((external / 'mesh_quality.json').read_text(encoding='utf-8'))
+        assert quality['total_nodes'] == 27500 and quality['total_cells'] == 27200
+        results['external_mesh_sha256'] = original
+        results['checks'].append('Pointwise NACA2412: exact mesh copy, marker mapping, real SU2 and VTU')
     solver = app / 'solvers' / 'SU2' / 'bin' / 'SU2_CFD.exe'
     pe = pefile.PE(str(solver))
     imports = [item.dll.decode() for item in pe.DIRECTORY_ENTRY_IMPORT]

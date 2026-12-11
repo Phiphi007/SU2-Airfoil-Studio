@@ -11,7 +11,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from core_modules.field_visualizer import read_airfoil_boundary
-from core_modules.su2_mesh_import import read_mesh
+from core_modules.su2_mesh_import import ImportedMesh, read_mesh
 
 try:
     from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
@@ -275,10 +275,14 @@ class VTKView(QWidget):
         self.reset_camera()
 
     def load_su2(self, path: str | Path) -> None:
+        self.load_mesh(read_mesh(path))
+
+    def load_mesh(
+        self, imported: ImportedMesh, *, case_metadata: dict[str, object] | None = None,
+    ) -> None:
         if not VTK_ENABLED:
             raise RuntimeError("VTK is not installed.")
-        path = Path(path).expanduser().resolve()
-        imported = read_mesh(path)
+        path = imported.path
         points = vtkPoints()
         xyz = np.column_stack((imported.nodes, np.zeros(len(imported.nodes))))
         points.SetData(numpy_to_vtk(xyz, deep=True))
@@ -290,23 +294,23 @@ class VTKView(QWidget):
                 cell.GetPointIds().SetId(local, int(node))
             grid.InsertNextCell(cell.GetCellType(), cell.GetPointIds())
         self.source_path = path
-        self.case_metadata = _case_metadata(path.parent)
+        self.case_metadata = _case_metadata(path.parent) if case_metadata is None else case_metadata
         wall_name = next(
             (name for name in imported.markers if name.lower() in {"airfoil", "wall"}),
             next((name for name in imported.markers if "airfoil" in name.lower()), None),
         )
-        if wall_name:
-            try:
-                self.airfoil_points = imported.wall(wall_name)[0]
-            except ValueError:
-                self.airfoil_points = None
+        self.airfoil_points = None
         self._install_dataset(grid, wireframe=True)
-        self._refresh_annotations()
+        self.set_mesh_wall(imported, wall_name if imported.is_closed_wall(wall_name) else None)
         self.fieldsChanged.emit([])
         self.status.emit(
             f"VTK mesh: {len(imported.nodes):,} nodes, {len(imported.cells):,} cells, "
             f"{len(imported.markers)} markers"
         )
+
+    def set_mesh_wall(self, mesh: ImportedMesh, marker: str | None) -> None:
+        self.airfoil_points = mesh.wall(marker)[0] if marker else None
+        self._refresh_annotations()
 
     def load_vtu(self, path: str | Path, *, preserve_view: bool = False) -> list[str]:
         if not VTK_ENABLED:
@@ -476,6 +480,10 @@ class VTKView(QWidget):
                 self.axis_actor = self._polyline_actor(chord_line, axis_color, 2.0)
                 self.renderer.AddActor(self.axis_actor)
                 mid_angle = base_angle + 0.5 * math.radians(aoa)
+                if self.case_metadata.get("aoa") is None:
+                    self._add_info_annotation()
+                    self._render()
+                    return
                 label_position = (
                     pivot
                     + 1.25 * radius * np.array([math.cos(mid_angle), math.sin(mid_angle)])
@@ -492,6 +500,10 @@ class VTKView(QWidget):
                 text.BoldOn()
                 self.renderer.AddActor(self.angle_actor)
 
+        self._add_info_annotation()
+        self._render()
+
+    def _add_info_annotation(self) -> None:
         lines: list[str] = []
         labels = (
             ("airfoil", "Airfoil", self.case_metadata.get("airfoil")),
@@ -539,7 +551,6 @@ class VTKView(QWidget):
             prop.SetFontFamilyToArial()
             prop.BoldOn()
             self.renderer.AddViewProp(self.info_actor)
-        self._render()
 
     def set_annotations(
         self,
@@ -705,8 +716,10 @@ class VTKView(QWidget):
             return
         self.renderer.ResetCamera()
         camera = self.renderer.GetActiveCamera()
-        camera.SetPosition(0.0, 0.0, 1.0)
-        camera.SetFocalPoint(0.0, 0.0, 0.0)
+        center = self.dataset.GetCenter()
+        distance = max(camera.GetDistance(), 1.0)
+        camera.SetPosition(center[0], center[1], center[2] + distance)
+        camera.SetFocalPoint(*center)
         camera.SetViewUp(0.0, 1.0, 0.0)
         camera.ParallelProjectionOn()
         self.renderer.ResetCameraClippingRange()

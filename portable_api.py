@@ -43,7 +43,7 @@ def parse_request(request: dict):
     from main_pipeline import build_parser, validate_args
     if not isinstance(request, dict):
         raise RequestError("Request must be a JSON object.")
-    unknown = set(request) - {"api_version", "mode", "airfoil", "output_dir", "parameters"}
+    unknown = set(request) - {"api_version", "mode", "airfoil", "output_dir", "parameters", "external_mesh"}
     if unknown:
         raise RequestError(f"Unknown request fields: {sorted(unknown)}")
     version = request.get("api_version", API_VERSION)
@@ -52,6 +52,30 @@ def parse_request(request: dict):
     mode = request.get("mode", "mesh")
     if mode not in ("mesh", "solve", "report"):
         raise RequestError("mode must be mesh, solve or report.")
+    external = request.get("external_mesh")
+    if external is not None:
+        if mode not in ("mesh", "solve") or "airfoil" in request:
+            raise RequestError("Use external_mesh by itself as the mesh or solve input.")
+        if not isinstance(external, dict):
+            raise RequestError("external_mesh must be an object.")
+        if external.keys() - {"path", "stamp", "wall_marker", "farfield_markers", "wall_type",
+                              "wall_temperature"}:
+            raise RequestError("Unknown external_mesh fields.")
+        for field in ("path", "wall_marker"):
+            if not isinstance(external.get(field), str) or not external[field].strip():
+                raise RequestError(f"external_mesh.{field} must be a non-empty string.")
+        farfield = external.get("farfield_markers", [])
+        if not isinstance(farfield, list) or any(not isinstance(tag, str) or not tag for tag in farfield):
+            raise RequestError("external_mesh.farfield_markers must be a list of marker names.")
+        if external.get("wall_type", "AUTO") not in ("AUTO", "SLIP", "ADIABATIC", "ISOTHERMAL"):
+            raise RequestError("Unknown external_mesh.wall_type.")
+        temperature = external.get("wall_temperature", 300.0)
+        if type(temperature) not in (int, float) or not math.isfinite(temperature) or temperature <= 0:
+            raise RequestError("external_mesh.wall_temperature must be a positive number.")
+        stamp = external.get("stamp")
+        if stamp is not None and (not isinstance(stamp, list) or len(stamp) != 2 or
+                                  any(type(part) is not int for part in stamp)):
+            raise RequestError("external_mesh.stamp must contain file size and modification time.")
     airfoil = request.get("airfoil", "builtin://naca0012")
     if not isinstance(airfoil, str) or not airfoil.strip():
         raise RequestError("airfoil must be a non-empty file path or builtin://nacaNNNN.")
@@ -100,6 +124,7 @@ def parse_request(request: dict):
             raise RequestError(f"{key} must be one of {list(action.choices)}.")
         setattr(args, key, converted)
     args.airfoil, args.output_dir = airfoil, str(output_path)
+    args.external_mesh = external
     args.mesh_only, args.post_only = mode == "mesh", mode == "report"
     try:
         validate_args(args)

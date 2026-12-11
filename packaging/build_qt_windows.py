@@ -40,6 +40,7 @@ def main() -> int:
     parser.add_argument("--runtime-bin", type=Path)
     parser.add_argument("--dist-root", type=Path, default=ROOT / "build" / "qt_dist")
     parser.add_argument("--output", type=Path, default=ROOT / "portable_release" / "SU2_Airfoil_Studio_Qt")
+    parser.add_argument("--manual-dir", type=Path, help="Directory containing the versioned PDF and Word user manual.")
     parser.add_argument("--no-zip", action="store_true")
     args = parser.parse_args()
 
@@ -47,6 +48,9 @@ def main() -> int:
     runtime_bin = (args.runtime_bin or su2_bin).expanduser().resolve()
     _validate_files(su2_bin, EXECUTABLES, "SU2 AD bin")
     _validate_files(runtime_bin, RUNTIME_DLLS, "MinGW runtime bin")
+    manual_names = tuple(f"SU2_Airfoil_Studio_User_Manual_V{APP_VERSION}.{ext}" for ext in ("pdf", "docx"))
+    if args.manual_dir is not None:
+        _validate_files(args.manual_dir, manual_names, "User manual")
 
     dist_root = args.dist_root.expanduser().resolve()
     frozen = dist_root / "SU2_Airfoil_Studio_Qt"
@@ -111,6 +115,7 @@ def main() -> int:
         (ROOT / "RELEASE_NOTES.md", output / "RELEASE_NOTES.md"),
         (ROOT / "docs" / "QT_MIGRATION.md", output / "QT_MIGRATION.md"),
         (ROOT / "THIRD_PARTY_NOTICES.md", output / "THIRD_PARTY_NOTICES.md"),
+        (ROOT / "LICENSE", output / "LICENSE"),
     ):
         if source.is_file():
             shutil.copy2(source, destination)
@@ -118,6 +123,9 @@ def main() -> int:
         if (output / "docs").is_dir():
             shutil.rmtree(output / "docs")
         shutil.copytree(ROOT / "docs", output / "docs")
+    if args.manual_dir is not None:
+        for name in manual_names:
+            shutil.copy2(args.manual_dir / name, output / "docs" / name)
     case_studies = ROOT / "examples" / "case_studies"
     if case_studies.is_dir():
         packaged_examples = output / "examples"

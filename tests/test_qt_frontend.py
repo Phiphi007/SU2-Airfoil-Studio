@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 
 import numpy as np
 import pytest
@@ -10,7 +11,8 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QFileDialog  # noqa: E402
 
 from qt_app.main_window import MainWindow  # noqa: E402
 from qt_app.theme import apply_industrial_theme  # noqa: E402
@@ -316,6 +318,50 @@ def test_latest_manual_bce_constraints_and_actions_are_available(application, tm
     assert editor.action_buttons["direct"].text() == "直接使用手调翼型"
     window.close()
     application.processEvents()
+
+
+def test_external_mesh_controls_select_solver_input(application, tmp_path, monkeypatch) -> None:
+    from tests.test_su2_mesh_import import ring
+    mesh_file = tmp_path / "custom.su2"
+    ring(mesh_file)
+    window = MainWindow()
+    try:
+        monkeypatch.setattr(window.mesh_viewer, "load_mesh", lambda _mesh, **_kwargs: None)
+        window.workdir_edit.setText(str(tmp_path))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(mesh_file), ""))
+        window.action_open_mesh.trigger()
+        assert window.external_mesh.path == mesh_file
+        assert not window.action_mesh.isEnabled()
+        assert not window.action_solve.isEnabled()
+        window.external_wall_marker.setCurrentIndex(window.external_wall_marker.findData("outer_pw"))
+        assert not window.action_solve.isEnabled()
+        window.external_wall_marker.setCurrentIndex(window.external_wall_marker.findData("wing_pw"))
+        outer = window.external_farfield.item(1)
+        outer.setCheckState(Qt.CheckState.Unchecked)
+        assert not window.action_solve.isEnabled()
+        outer.setCheckState(Qt.CheckState.Checked)
+        window.external_wall_type.setCurrentIndex(window.external_wall_type.findData("SLIP"))
+        assert not window.action_solve.isEnabled()
+        window.solver.setCurrentText("EULER")
+        window._set_language("zh")
+        assert window.external_wall_marker.currentData() == "wing_pw"
+        assert "外部网格已就绪" in window.solver_mesh_source.text()
+        requests = []
+        monkeypatch.setattr(window.backend, "start_request", requests.append)
+        monkeypatch.setattr(window.editor, "ensure_exported", lambda: pytest.fail("No airfoil export expected"))
+        usage = shutil.disk_usage(tmp_path)
+        monkeypatch.setattr("qt_app.main_window.shutil.disk_usage", lambda _: usage._replace(free=3 * 1024**3))
+        assert window.solver_run_button.isEnabled()
+        window.solver_run_button.click()
+        assert "airfoil" not in requests[0]
+        assert requests[0]["external_mesh"]["wall_marker"] == "wing_pw"
+        assert requests[0]["external_mesh"]["farfield_markers"] == ["outer_pw"]
+        assert requests[0]["external_mesh"]["wall_type"] == "SLIP"
+        window.mesh_use_generated_button.click()
+        assert window.external_mesh is None
+        assert window.action_mesh.isEnabled()
+    finally:
+        window.close()
 
 
 def test_case_metadata_drives_optional_vtk_overlay(tmp_path: Path) -> None:
