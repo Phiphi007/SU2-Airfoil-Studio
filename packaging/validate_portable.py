@@ -1,6 +1,7 @@
 """Exercise the actual EXEs after relocation with no Python/SU2 paths available."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main() -> None:
     import pefile
-    source = ROOT / 'portable_release' / 'SU2_Airfoil_Studio_Qt'
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, default=ROOT / 'portable_release' / 'SU2_Airfoil_Studio_Qt')
+    args = parser.parse_args()
+    source = args.source.resolve()
     target = ROOT / 'build' / 'portable' / 'validation' / (uuid.uuid4().hex[:8] + ' 中文路径 with spaces')
     app = target / 'Copied App'
     app.mkdir(parents=True)
@@ -63,7 +67,7 @@ def main() -> None:
     assert len(list((case / 'Aerodynamic_Report').glob('*.png'))) == 4
     assert solved['residual_target_met'] is False
     results['api_last_values'] = solved['last_values']
-    results['checks'].append('JSON API: real C-H mesh, 2-iteration OpenMP SU2 solve, CSV/VTU, four report PNGs')
+    results['checks'].append('JSON API: real C-H mesh, 2-iteration SU2 solve, CSV/VTU, four report PNGs')
     report = json.loads(invoke(['run'], {'mode': 'report', 'output_dir': str(case),
                                        'parameters': {'language': 'zh'}}).stdout)
     assert report['ok'] and report['residual_target_met'] is None

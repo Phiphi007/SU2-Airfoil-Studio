@@ -1,6 +1,6 @@
 # SU2 Airfoil Studio 使用教程 / User Guide
 
-本文对应 V1.0.1 Windows 版，按“设计 → 网格 → 设置 → 求解 → 优化 → 导出”的真实顺序说明。This guide follows the actual V1.0.1 Windows workflow: design, mesh, configure, solve, optimize and export.
+V1.0.3 的 Qt 全流程说明、截图及练习见[中英双语使用说明书](MANUAL.md)。See the [bilingual user manual](MANUAL.md) for the V1.0.3 Qt workflow, illustrations, and full exercise.
 
 ## 1. 安装与首次启动 / Installation and first launch
 
@@ -11,7 +11,7 @@
 3. 软件顶部首先选择一个空的工作目录。Choose an empty working directory at the top of the window.
 4. 右上角可切换“中文 / English”；切换不影响已有数据。Use the upper-right language selector; it does not alter project data.
 
-不要从 ZIP 内直接运行，也不要单独移动 EXE，因为 `_internal`、`solver_bin`、字体和 Gmsh 是运行时的一部分。Do not run from inside the ZIP or move the EXE alone; `_internal`, `solver_bin`, fonts and Gmsh are required.
+完整解压后运行 EXE，并随应用一起保留 `_internal` 和 `solvers`。Extract the full folder before running the EXE and keep `_internal` and `solvers` with it.
 
 ### 源码版 / Source build
 
@@ -109,10 +109,10 @@ The application provides two starting points:
 ### 导入外部 `.su2` 网格 / Import an external `.su2` mesh
 
 1. 在 Pointwise/Gmsh 中完成二维网格并写好标记。Create the grid and markers externally.
-2. 在软件中选择“导入 SU2 网格”。Choose Import SU2 mesh.
+2. 在 Qt 中选择“文件 → 打开 SU2 网格”预览。In Qt, use File → Open SU2 mesh to preview it.
 3. 核对翼面、远场/入口/出口标记名称。Verify wall and farfield/inlet/outlet markers.
 4. 使用内嵌网格视图检查方向和局部密度。Inspect orientation and density in the embedded view.
-5. 进入求解设置；软件不会重写外部网格拓扑。Proceed to solver settings; topology is not regenerated.
+5. Qt 的“运行 CFD”按当前翼型与设置生成网格。外部网格求解时，可直接调用 SU2 并配置对应边界。Qt's Run CFD builds a mesh from the active airfoil and settings. To solve on an external grid, run SU2 with matching boundary conditions.
 
 ## 5. 求解设置 / Solver settings
 
@@ -167,6 +167,22 @@ The application provides two starting points:
 3. 选择弯度、厚度或联合变量。Choose camber, thickness or combined modes.
 4. 输入最小厚度、最大单步位移、信赖域初值和最大尝试次数。Set thickness, displacement, trust radius and attempts.
 5. 对 D-BCE 设置激活笔刷数、最小半宽和最少支撑节点；不要盲目增加维数。最少支撑节点用于避免光滑笔刷在稀疏 CFD 壁面上离散成锯齿。For D-BCE, set active brush count, minimum half-width and minimum support nodes; more variables are not automatically better. The support-node gate prevents a smooth brush from becoming faceted on a sparse CFD wall.
+
+独立 D-BCE 和接力优化的 D-BCE 阶段默认限制无量纲曲率变化 `max |c Δκ| ≤ 0.6`，其中 `c` 为弦长，曲率以进入 D-BCE 阶段时的壁面为基准。可在伴随优化设置中调整上限。在参数文件的 `parameterization` 中，`bce_max_curvature_change: null` 关闭限制。独立 D-BCE 可用 `"bce_window": [0.30, 0.45]` 指定局部弦向窗口，窗外位移为零。窄窗口需要与网格分辨率匹配的笔刷半宽和支撑节点数。
+
+Standalone D-BCE and the D-BCE stage of relay optimization default to a dimensionless curvature-change limit of `max |c Δκ| ≤ 0.6`, where `c` is the chord length. The wall at the start of the D-BCE stage defines the curvature reference. Adjust the limit in the adjoint settings or set `"bce_max_curvature_change": null` under `parameterization` in the configuration file to disable it. For standalone D-BCE, set `"bce_window": [0.30, 0.45]` to freeze wall displacement outside that chordwise interval. Set the brush widths and support-node requirement according to the wall resolution.
+
+每次选择用曲率可行的幅值估算笔刷的目标收益。候选被拒绝后，基准未变时复用伴随解，避开已有的失败形变，并尝试其他笔刷或缩小实际位移。优化记录包含曲率变化、重复候选跳过数和伴随复用状态。
+
+Brush selection estimates objective gain at a curvature-feasible amplitude. With an unchanged baseline after rejection, D-BCE reuses the adjoint solutions, checks for repeated rejected shapes, and tries other brushes or a smaller displacement. The optimization history records curvature change, skipped duplicate proposals, and adjoint reuse.
+
+固定升力时，D-BCE 用同一候选翼型上已收敛的两次攻角求解更新局部升力与阻力斜率，下一个已接受基准沿用该估计。若可行候选的实际目标变化比线性预测差，重试用这次实算误差建立沿失败方向的二次模型。若预计减阻而实算增阻，优先把实际失败位移缩至四分之一或更短，然后再考虑备选笔刷。此模型使用已有试算结果，搜索阶段无额外 SU2 调用。
+
+At fixed lift, D-BCE updates local lift and drag slopes from converged solutions at two incidences on the same candidate geometry. An accepted candidate carries the estimate to the next baseline. If a feasible rejected trial underperforms the linear model, its observed error informs a quadratic model along that direction. If expected drag reduction turns into a measured drag increase, the retry first tries a quarter or less of the rejected displacement before considering alternative brushes. The search uses existing trial data and adds no SU2 calls.
+
+D‑BCE 也会在每个已接受翼型上的第一次试算前检查候选位移附近的近声速压力恢复。上一接受步的实算收益与线性预测之比低于信赖域扩张阈值，且局部压力恢复超过筛查阈值时，先缩小候选位移。筛查读取当前收敛重启文件中的壁面 Mach 和压力系数，并把触发位置、压力恢复幅度和缩步比例写入优化记录。首次接受前，或重启文件缺少所需流场数据时，沿用原信赖域选步。
+
+D‑BCE also checks near-sonic pressure recovery around the proposed displacement before the first trial at an accepted shape. It shortens the trial when the ratio of the previous measured improvement to its linear prediction falls below the trust-region expansion threshold and local pressure recovery exceeds the screening threshold. The check reads wall Mach and pressure coefficient from the converged restart and records the recovery location, strength and trial scale. The standard trust-region step applies before the first accepted step or when the restart lacks the required fields.
 6. 对 FFD 设置弦向控制点数和控制框边距。橙色圆点为活动点，灰色方点为固定端点列；优化完成后绿色曲线与蓝色基准曲线叠加。For FFD, set the chordwise point count and box margins. Orange circles are active and gray squares are fixed end columns; after optimization the green result is overlaid on the blue baseline.
 
 优化循环为：正问题 → 离散伴随 → 梯度投影/变量预条件 → 信赖域试步 → SU2_DEF → 新正问题 → 接受或缩小步长。The loop is direct solve → discrete adjoint → projected/preconditioned direction → trust-region trial → SU2_DEF → corrected direct solve → accept or shrink.

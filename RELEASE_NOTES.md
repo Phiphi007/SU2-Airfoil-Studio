@@ -1,5 +1,14 @@
 # 发布说明 / Release Notes
 
+## V1.0.3
+
+- Qt/VTK Windows x64 便携版与完整中英双语说明书。Qt/VTK portable build for Windows x64 with a complete Chinese/English manual.
+- 附带的 SU2 8.5.0 为单线程构建。Qt 的线程设置适用于支持 OpenMP 的 SU2。The bundled SU2 8.5.0 is a serial build. Qt thread settings apply to an OpenMP-enabled SU2 build.
+- D‑BCE 新增曲率感知笔刷选择、重复候选检测、定升力配平斜率更新和基于压力恢复的试算前缩步。D‑BCE adds curvature-aware brush selection, duplicate-trial checks, adaptive fixed-lift trim slopes, and pressure-recovery screening before a trial solve.
+- 三个局部窗口的真实 SU2 串行对照。中窗达到补充目标 0.90 个阻力计数时，D‑BCE 用时 403.3 秒，预条件 CST 和 B 样条分别为 591.5 和 649.6 秒，均从公共数据就绪后计时。Serial SU2 tests cover three local windows. At the supplemental middle-window target of 0.90 drag counts, elapsed time after common setup was 403.3 s for D‑BCE, 591.5 s for preconditioned CST, and 649.6 s for preconditioned B-spline.
+
+[使用说明书 / User manual](docs/MANUAL.md) · [验证记录 / Validation](docs/V1.0.3.md)
+
 ## V1.0.2 · 2026-12-10
 
 - 基线、候选和定升力配平使用直接流收敛检查。发散的伴随结果在梯度投影前拦截。Baseline, trial, and lift-trim solves pass a direct-flow convergence gate. Diverging adjoints stop before gradient projection.

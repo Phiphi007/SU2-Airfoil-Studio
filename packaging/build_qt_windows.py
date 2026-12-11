@@ -38,6 +38,7 @@ def main() -> int:
     parser.add_argument("--skip-freeze", action="store_true")
     parser.add_argument("--su2-bin", type=Path, required=True)
     parser.add_argument("--runtime-bin", type=Path)
+    parser.add_argument("--dist-root", type=Path, default=ROOT / "build" / "qt_dist")
     parser.add_argument("--output", type=Path, default=ROOT / "portable_release" / "SU2_Airfoil_Studio_Qt")
     parser.add_argument("--no-zip", action="store_true")
     args = parser.parse_args()
@@ -47,7 +48,7 @@ def main() -> int:
     _validate_files(su2_bin, EXECUTABLES, "SU2 AD bin")
     _validate_files(runtime_bin, RUNTIME_DLLS, "MinGW runtime bin")
 
-    dist_root = ROOT / "build" / "qt_dist"
+    dist_root = args.dist_root.expanduser().resolve()
     frozen = dist_root / "SU2_Airfoil_Studio_Qt"
     if not args.skip_freeze:
         subprocess.run(
@@ -152,8 +153,8 @@ def main() -> int:
         "version": APP_VERSION,
         "built_utc": datetime.now(timezone.utc).isoformat(),
         "python": sys.version,
-        "su2_source": str(su2_bin),
-        "runtime_source": str(runtime_bin),
+        "su2_binaries": list(EXECUTABLES),
+        "runtime_dlls": list(RUNTIME_DLLS),
         "files": {
             path.relative_to(output).as_posix(): _digest(path)
             for path in sorted(output.rglob("*"))

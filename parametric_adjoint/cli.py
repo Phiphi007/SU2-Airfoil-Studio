@@ -16,6 +16,8 @@ from .constraints import check_geometry
 from .io import json_ready
 from .optimizer import AdjointOptimizer
 from .parameterizations import build_direction
+from .parameterizations.adaptive_bce import BrushSearch
+from .parameterizations.curvature import WallCurvature
 from .su2 import SU2Runner
 
 
@@ -54,14 +56,33 @@ def _parser() -> argparse.ArgumentParser:
 def _check(config_path: Path) -> dict[str, object]:
     cfg = load_config(config_path)
     SU2Runner(cfg).validate_executables()
-    theta = np.linspace(0.0, 2.0 * np.pi, 161, endpoint=False)
+    theta = np.linspace(0.0, 2.0 * np.pi, 360, endpoint=False)
     x = 0.5 * (1.0 + np.cos(theta))
     y = 0.06 * np.sin(theta)
     gradient = np.sin(2.3 * theta) + 0.25 * np.cos(5.0 * theta)
-    result = build_direction(x, y, gradient, cfg.parameterization, 1)
-    feasible, geometry = check_geometry(
-        x, y, cfg.trust_region.initial_radius * result.values, cfg.constraints
-    )
+    optimizer = AdjointOptimizer(cfg)
+    parameterization = cfg.parameterization
+    radius = cfg.trust_region.initial_radius
+    if parameterization.mode == "bce":
+        reference = (
+            WallCurvature(x, y) if parameterization.bce_max_curvature_change is not None else None
+        )
+        search = BrushSearch(x, y, gradient, parameterization, reference)
+        candidate = optimizer._brush_candidate(search, {"x": x, "y": y}, radius, [])
+        if candidate is None:
+            return {
+                "status": "warning",
+                "mode": "bce",
+                "first_stage": "bce",
+                "initial_step_geometry": {"reason": "no_feasible_synthetic_brush"},
+                "files": "ok",
+                "executables": "ok",
+            }
+        result, _, _, geometry = candidate
+        feasible = True
+    else:
+        result = build_direction(x, y, gradient, parameterization, 1)
+        feasible, geometry = check_geometry(x, y, radius * result.values, cfg.constraints)
     return {
         "status": "ok" if feasible else "warning",
         "mode": cfg.parameterization.mode,

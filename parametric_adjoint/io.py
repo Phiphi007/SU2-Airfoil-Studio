@@ -19,6 +19,40 @@ def read_mesh_points(path: Path) -> np.ndarray:
     ])
 
 
+def ordered_wall_ids(path: Path, marker: str) -> np.ndarray:
+    """Traverse the SU2 wall edges, independent of global point numbering."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next((i for i, line in enumerate(lines)
+                  if line.strip().startswith("MARKER_TAG")
+                  and line.partition("=")[2].strip() == marker), None)
+    if start is None:
+        raise ValueError(f"Marker {marker!r} missing in {path}")
+    count = int(lines[start + 1].partition("=")[2])
+    neighbors: dict[int, list[int]] = {}
+    for line in lines[start + 2:start + 2 + count]:
+        kind, first, second, *_ = map(int, line.split())
+        if kind != 3:
+            raise ValueError(f"Expected 2-D wall edges in marker {marker!r}")
+        neighbors.setdefault(first, []).append(second)
+        neighbors.setdefault(second, []).append(first)
+    if not neighbors or any(len(edges) not in (1, 2) for edges in neighbors.values()):
+        raise ValueError(f"Marker {marker!r} is not a single 2-D wall curve")
+    points = read_mesh_points(path)
+    ends = [i for i, edges in neighbors.items() if len(edges) == 1]
+    first = max(ends or neighbors, key=lambda i: points[i, 0])
+    ordered = [first]
+    seen = {first}
+    while True:
+        following = next((i for i in neighbors[ordered[-1]] if i not in seen), None)
+        if following is None:
+            break
+        ordered.append(following)
+        seen.add(following)
+    if len(ordered) != len(neighbors):
+        raise ValueError(f"Marker {marker!r} contains disconnected wall curves")
+    return np.asarray(ordered, dtype=int)
+
+
 def read_sensitivity(path: Path) -> dict[str, np.ndarray]:
     with path.open(newline="", encoding="utf-8-sig") as stream:
         rows = list(csv.DictReader(stream))

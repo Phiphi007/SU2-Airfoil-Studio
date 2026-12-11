@@ -952,6 +952,8 @@ class MainWindow(QMainWindow):
         self.bce_variables = _integer(6, 1, 100, 1)
         self.bce_min_half_width = _double(0.05, 0.01, 0.30, 3, 0.005)
         self.bce_min_support_points = _integer(12, 6, 200, 1)
+        self.bce_curvature_change = _double(0.6, 0.0, 1000.0, 3, 0.1)
+        self.bce_curvature_change.setSpecialValueText("Off / 关闭")
         self.ffd_chordwise_points = _integer(8, 4, 40, 1)
         self.ffd_x_margin = _double(0.03, 0.0, 0.5, 3, 0.01)
         self.ffd_y_margin = _double(0.05, 0.005, 0.5, 3, 0.01)
@@ -976,6 +978,7 @@ class MainWindow(QMainWindow):
             ("D-BCE variables", self.bce_variables),
             ("Minimum D-BCE half-width", self.bce_min_half_width),
             ("Minimum brush support nodes", self.bce_min_support_points),
+            ("D-BCE curvature limit |c Δκ| / 曲率变化上限", self.bce_curvature_change),
             ("FFD chordwise points", self.ffd_chordwise_points),
             ("FFD chordwise margin", self.ffd_x_margin),
             ("FFD vertical margin", self.ffd_y_margin),
@@ -1107,6 +1110,7 @@ class MainWindow(QMainWindow):
             (self.bce_variables, 6),
             (self.bce_min_half_width, 0.05),
             (self.bce_min_support_points, 12),
+            (self.bce_curvature_change, 0.6),
             (self.ffd_chordwise_points, 8),
             (self.ffd_x_margin, 0.03),
             (self.ffd_y_margin, 0.05),
@@ -1289,6 +1293,7 @@ class MainWindow(QMainWindow):
                 "bce_variables": self.bce_variables.value(),
                 "bce_min_half_width": self.bce_min_half_width.value(),
                 "bce_min_support_points": self.bce_min_support_points.value(),
+                "bce_max_curvature_change": self.bce_curvature_change.value() or None,
                 "ffd_chordwise_points": self.ffd_chordwise_points.value(),
                 "ffd_x_margin": self.ffd_x_margin.value(),
                 "ffd_y_margin": self.ffd_y_margin.value(),

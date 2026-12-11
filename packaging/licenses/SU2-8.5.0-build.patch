@@ -1,0 +1,82 @@
+diff --git a/Common/src/CConfig.cpp b/Common/src/CConfig.cpp
+index 0f7a5c6..de9e558 100644
+--- a/Common/src/CConfig.cpp
++++ b/Common/src/CConfig.cpp
+@@ -1411,10 +1411,10 @@ void CConfig::SetConfig_Options() {
+   /*!\brief FLAME_INIT_METHOD \n DESCRIPTION: Ignition method for flamelet solver \n DEFAULT: no ignition; cold flow only. */
+   addEnumOption("FLAME_INIT_METHOD", flamelet_ParsedOptions.ignition_method, Flamelet_Init_Map, FLAMELET_INIT_TYPE::NONE);
+   /*!\brief FLAME_INIT \n DESCRIPTION: flame front initialization using the flamelet model \ingroup Config*/
+-  addDoubleArrayOption("FLAME_INIT", flamelet_ParsedOptions.flame_init.size(), false, flamelet_ParsedOptions.flame_init.begin());
++  addDoubleArrayOption("FLAME_INIT", flamelet_ParsedOptions.flame_init.size(), false, flamelet_ParsedOptions.flame_init.data());
+
+   /*!\brief SPARK_INIT \n DESCRIPTION: spark initialization using the flamelet model \ingroup Config*/
+-  addDoubleArrayOption("SPARK_INIT", flamelet_ParsedOptions.spark_init.size(), false, flamelet_ParsedOptions.spark_init.begin());
++  addDoubleArrayOption("SPARK_INIT", flamelet_ParsedOptions.spark_init.size(), false, flamelet_ParsedOptions.spark_init.data());
+
+   /*!\brief SPARK_REACTION_RATES \n DESCRIPTION: Net source term values applied to species within spark area during spark ignition. \ingroup Config*/
+   addDoubleListOption("SPARK_REACTION_RATES", flamelet_ParsedOptions.nspark, flamelet_ParsedOptions.spark_reaction_rates);
+diff --git a/SU2_CFD/src/output/CFlowCompOutput.cpp b/SU2_CFD/src/output/CFlowCompOutput.cpp
+index 0895ed5..388b535 100644
+--- a/SU2_CFD/src/output/CFlowCompOutput.cpp
++++ b/SU2_CFD/src/output/CFlowCompOutput.cpp
+@@ -787,13 +787,13 @@ void CFlowCompOutput::WriteTurboSpanwisePerformance(std::shared_ptr<CTurboOutput
+     }
+     file.width(30); file << BladePerf->GetInletState().GetVelocityValue()*config[ZONE_0]->GetVelocity_Ref();
+     // This captures NaNs
+-    if(std::isnan(BladePerf->GetInletState().GetAbsFlowAngle())){
++    if(std::isnan(SU2_TYPE::GetValue(BladePerf->GetInletState().GetAbsFlowAngle()))){
+       file.width(30); file << "0.0000";
+     }
+     else {
+       file.width(30); file << BladePerf->GetInletState().GetAbsFlowAngle()*180.0/PI_NUMBER;
+     }
+-    if(std::isnan(BladePerf->GetInletState().GetFlowAngle())){
++    if(std::isnan(SU2_TYPE::GetValue(BladePerf->GetInletState().GetFlowAngle()))){
+       file.width(30); file << "0.0000";
+     }
+     else{
+@@ -850,13 +850,13 @@ void CFlowCompOutput::WriteTurboSpanwisePerformance(std::shared_ptr<CTurboOutput
+       file.width(30); file << BladePerf->GetOutletState().GetVelocity()[iDim]*config[ZONE_0]->GetVelocity_Ref();
+     }
+     file.width(30); file << BladePerf->GetInletState().GetVelocityValue()*config[ZONE_0]->GetVelocity_Ref();
+-    if(std::isnan(BladePerf->GetInletState().GetAbsFlowAngle())){
++    if(std::isnan(SU2_TYPE::GetValue(BladePerf->GetInletState().GetAbsFlowAngle()))){
+       file.width(30); file << "0.0000";
+     }
+     else {
+       file.width(30); file << BladePerf->GetOutletState().GetAbsFlowAngle()*180.0/PI_NUMBER;
+     }
+-    if(std::isnan(BladePerf->GetInletState().GetAbsFlowAngle())){
++    if(std::isnan(SU2_TYPE::GetValue(BladePerf->GetInletState().GetAbsFlowAngle()))){
+       file.width(30); file << "0.0000";
+     }
+     else{
+@@ -866,4 +866,4 @@ void CFlowCompOutput::WriteTurboSpanwisePerformance(std::shared_ptr<CTurboOutput
+   }
+
+   file.close();
+-}
+\ No newline at end of file
++}
+diff --git a/SU2_CFD/src/solvers/CEulerSolver.cpp b/SU2_CFD/src/solvers/CEulerSolver.cpp
+index c58f96c..ab7dcaa 100644
+--- a/SU2_CFD/src/solvers/CEulerSolver.cpp
++++ b/SU2_CFD/src/solvers/CEulerSolver.cpp
+@@ -9265,7 +9265,7 @@ void CEulerSolver::TurboAverageProcess(CSolver **solver, CGeometry *geometry, CC
+                 for (auto iDim = 2; iDim < nDim +1;iDim++)
+                   avgVelocity[iDim-1]  = AverageFlux[iMarker][iSpan][iDim] / AverageFlux[iMarker][iSpan][0];
+
+-                if (std::isnan(avgDensity) || std::isnan(avgPressure) || avgPressure < 0.0 || avgDensity < 0.0 ){
++                if (std::isnan(SU2_TYPE::GetValue(avgDensity)) || std::isnan(SU2_TYPE::GetValue(avgPressure)) || avgPressure < 0.0 || avgDensity < 0.0 ){
+                   val_init_pressure = TotalAreaPressure / TotalArea;
+                   MixedOut_Average (config, val_init_pressure, AverageFlux[iMarker][iSpan], AverageTurboNormal, avgPressure, avgDensity);
+                   avgVelocity[0]          = ( AverageFlux[iMarker][iSpan][1] - avgPressure) / AverageFlux[iMarker][iSpan][0];
+@@ -9302,7 +9302,7 @@ void CEulerSolver::TurboAverageProcess(CSolver **solver, CGeometry *geometry, CC
+             }
+
+             /* --- check if averaged quantities are correct otherwise reset the old quantities ---*/
+-            const bool nanSolution = (std::isnan(AverageDensity[iMarker][iSpan]) || std::isnan(AveragePressure[iMarker][iSpan]));
++            const bool nanSolution = (std::isnan(SU2_TYPE::GetValue(AverageDensity[iMarker][iSpan])) || std::isnan(SU2_TYPE::GetValue(AveragePressure[iMarker][iSpan])));
+             const bool negSolution = (AverageDensity[iMarker][iSpan] < 0.0 || AveragePressure[iMarker][iSpan] < 0.0);
+             if (nanSolution || negSolution){
+               if (nanSolution)

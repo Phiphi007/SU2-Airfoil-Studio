@@ -18,7 +18,9 @@
 
 ## Download and launch
 
-Download `SU2_Airfoil_Studio_V1.0.2_Windows_x64.zip` and its SHA-256 file from [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.2). Compare the published hash with `Get-FileHash .\SU2_Airfoil_Studio_V1.0.2_Windows_x64.zip -Algorithm SHA256` in PowerShell, extract the entire folder, and run `SU2_Airfoil_Studio_Qt.exe`.
+[Bilingual user manual](docs/MANUAL.md) · [Download PDF](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/download/v1.0.3/SU2_Airfoil_Studio_User_Manual_V1.0.3.pdf) · [V1.0.3 SU2 validation](docs/V1.0.3.md)
+
+Download `SU2_Airfoil_Studio_V1.0.3_Windows_x64.zip` and its SHA-256 file from [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.3). Compare the published hash with `Get-FileHash .\SU2_Airfoil_Studio_V1.0.3_Windows_x64.zip -Algorithm SHA256` in PowerShell, extract the entire folder, and run `SU2_Airfoil_Studio_Qt.exe`.
 
 - Windows 10/11 x64 is supported.
 - SU2 8.5.0 direct, discrete-adjoint and deformation tools plus Gmsh are bundled.
@@ -85,7 +87,7 @@ See the [case study](examples/case_studies/naca0012_dbce_fixed_lift/CASE_STUDY.m
 
 ### 1. Workspace and airfoil
 
-Select a working directory first. Start from a built-in NACA section, import a Selig-order `.dat`, or open an existing `.su2` mesh. Generated files go to the current case directory and the source DAT is never overwritten.
+Select a working directory first. Start from a built-in NACA section, import a Selig-order `.dat`, or preview an existing `.su2` mesh. Generated files go to the current case directory and the source DAT is never overwritten.
 
 ### 2. Legacy BCE manual design
 
@@ -97,7 +99,7 @@ The manual geometry becomes the exact downstream baseline; compact brushes defin
 
 ### 4. Mesh generation
 
-Configure surface samples, global refinement, leading/trailing-edge sizes, target Y+, boundary-layer growth and farfield scale. The mesh view is strictly two-dimensional with zoom and pan only. Changing geometry or mesh settings highlights the update button. Inspect leading-edge resolution, first-layer height, growth, block interfaces, minimum Jacobian and maximum aspect ratio. Existing Pointwise/Gmsh `.su2` grids can also be imported.
+Configure surface samples, global refinement, leading/trailing-edge sizes, target Y+, boundary-layer growth and farfield scale. The mesh view is strictly two-dimensional with zoom and pan only. Changing geometry or mesh settings highlights the update button. Inspect leading-edge resolution, first-layer height, growth, block interfaces, minimum Jacobian and maximum aspect ratio. Existing Pointwise/Gmsh `.su2` grids can be opened for preview. Direct runs generate a mesh using the active airfoil and settings.
 
 ### 5. Solver
 

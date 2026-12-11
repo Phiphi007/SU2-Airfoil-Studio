@@ -22,3 +22,12 @@
 - Source: <https://gitlab.kitware.com/vtk/vtk>
 - VTK is distributed under the BSD 3-Clause license.
 - The wheel license is included under `licenses/python_packages/vtk/LICENSE`.
+
+## SU2 8.5.0
+
+- Upstream: <https://github.com/su2code/SU2/tree/v8.5.0>. GNU LGPL 2.1 text is included with the portable package.
+- The Windows serial solver build uses upstream V8.5.0 and the compiler-compatibility changes in `packaging/licenses/SU2-8.5.0-build.patch`.
+
+## Gmsh 4.15.2
+
+- Gmsh is distributed under GPL version 2 or later with the upstream linking exception. The original source package, license, and build instructions are available from the [Gmsh project](https://gmsh.info/src/gmsh-4.15.2-source.tgz).

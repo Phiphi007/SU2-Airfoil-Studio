@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 
 
 def resource_root() -> Path:

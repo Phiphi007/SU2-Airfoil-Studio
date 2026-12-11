@@ -25,16 +25,23 @@ def dictionary(
     mode: str,
     min_half_width: float = 0.05,
     min_support_points: int = 12,
+    window: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, list[dict[str, float]]]:
     center_count = max(11, int(np.sqrt(candidates * 3.0)))
     width_count = max(7, int(np.ceil(candidates / center_count)))
     columns: list[np.ndarray] = []
     metadata: list[dict[str, float]] = []
-    for center in np.linspace(0.04, 0.96, center_count):
-        for width in np.linspace(min_half_width, 0.30, width_count):
-            if center - width < endpoint_margin or center + width > 1.0 - endpoint_margin:
+    left, right = window or (endpoint_margin, 1.0 - endpoint_margin)
+    centers = np.linspace(left, right, center_count) if window else np.linspace(0.04, 0.96, center_count)
+    widest = min(0.30, (right - left) / 2)
+    widths = np.linspace(min_half_width, widest, width_count) if widest >= min_half_width else ()
+    for center in centers:
+        for width in widths:
+            if center - width < left - 1e-14 or center + width > right + 1e-14:
                 continue
             value = compact_bump(x, float(center), float(width))
+            if window is not None:
+                value[(x <= left) | (x >= right)] = 0
             if endpoint_taper:
                 value *= np.sqrt(np.clip(x, 0.0, 1.0)) * (1.0 - np.clip(x, 0.0, 1.0))
             # A mathematically smooth bump can still look faceted after it is
@@ -45,6 +52,8 @@ def dictionary(
             columns.append(value)
             metadata.append({"center": float(center), "half_width": float(width)})
     if not columns:
+        if window is not None:
+            raise RuntimeError("No resolved D-BCE brushes fit the window; adjust width or wall resolution")
         raise RuntimeError("BCE dictionary is empty; reduce endpoint_margin")
     base = np.column_stack(columns)
     return apply_shape_mode(base, side, mode), metadata

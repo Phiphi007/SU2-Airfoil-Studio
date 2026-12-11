@@ -18,15 +18,29 @@ from .config import StudyConfig
 from .constraints import check_geometry
 from .io import (
     json_ready,
+    ordered_wall_ids,
     read_adjoint_history,
     read_history,
     read_mesh_points,
     read_sensitivity,
     write_surface_positions,
 )
-from .parameterizations import build_direction
+from .parameterizations import DirectionResult, build_direction
+from .parameterizations.adaptive_bce import BrushFeedback, BrushSearch, repeats_rejected
+from .parameterizations.curvature import WallCurvature
 from .parameterizations.common import surface_sides
+from .pressure_step import pressure_step, wall_flow
 from .su2 import DIRECT_HISTORY_WINDOW, SU2Runner
+from .trim import LiftTrim
+
+
+class RejectedWall(RuntimeError):
+    """SU2_DEF produced an inadmissible or previously rejected wall."""
+
+    def __init__(self, geometry: dict, deform_seconds: float):
+        super().__init__(str(geometry["reason"]))
+        self.geometry = geometry
+        self.deform_seconds = deform_seconds
 
 
 @dataclass
@@ -344,6 +358,9 @@ class AdjointOptimizer:
         lift_slope: float,
         direction_details: dict[str, Any] | None = None,
         direction_scale: float | None = None,
+        *,
+        wall_acceptance: Callable[[np.ndarray, np.ndarray], dict] | None = None,
+        trim_model: LiftTrim | None = None,
     ) -> tuple[DesignState, dict[str, Any]]:
         work = step_dir / "trial"
         work.mkdir(parents=True, exist_ok=True)
@@ -400,11 +417,18 @@ class AdjointOptimizer:
         actual_surface_x = deformed_points[surface["id"], 0]
         actual_surface_y = deformed_points[surface["id"], 1]
         actual_displacement = actual_surface_y - surface["y"]
+        wall_check = wall_acceptance(actual_surface_x, actual_surface_y) if wall_acceptance else {}
+        if wall_check.get("reason", "ok") != "ok":
+            raise RejectedWall(wall_check, deform_seconds)
         aoa = state.aoa_deg
         aoa_limited = False
         if self.cfg.objective.mode == "fixed_lift":
             assert self.cfg.objective.dcl_dalpha is not None
-            aoa -= lift_slope / self.cfg.objective.dcl_dalpha
+            if trim_model is None:
+                aoa -= lift_slope / self.cfg.objective.dcl_dalpha
+            else:
+                assert self.cfg.objective.target_cl is not None
+                aoa -= (state.cl - self.cfg.objective.target_cl + lift_slope) / trim_model.lift_per_degree
             bounded = float(np.clip(
                 aoa, self.cfg.constraints.aoa_min_deg, self.cfg.constraints.aoa_max_deg
             ))
@@ -424,16 +448,19 @@ class AdjointOptimizer:
         corrections: list[dict[str, float | int]] = []
         total_direct = direct_seconds
         previous_trim_point: tuple[float, float] | None = None
+        trial_trim_model = trim_model
+        first_trim_point = None
         if self.cfg.objective.mode == "fixed_lift" and history["quality"]["passed"]:
             assert self.cfg.objective.target_cl is not None
             assert self.cfg.objective.dcl_dalpha is not None
+            first_trim_point = (aoa, float(history["cl"]), float(history["cd"]))
             for index in range(1, self.cfg.solver.max_cl_corrections + 1):
                 error = float(history["cl"]) - self.cfg.objective.target_cl
                 if abs(error) <= self.cfg.solver.cl_tolerance:
                     break
                 current_cl = float(history["cl"])
                 slope = self._trim_slope(
-                    self.cfg.objective.dcl_dalpha,
+                    trim_model.lift_per_degree if trim_model is not None else self.cfg.objective.dcl_dalpha,
                     aoa,
                     current_cl,
                     previous_trim_point,
@@ -466,9 +493,16 @@ class AdjointOptimizer:
                 })
                 if not history["quality"]["passed"]:
                     break
+                if trim_model is not None:
+                    trial_trim_model = trim_model.secant(
+                        first_trim_point, (aoa, float(history["cl"]), float(history["cd"])),
+                    )
         cd, cl = float(history.get("cd", math.nan)), float(history.get("cl", math.nan))
         objective = self._objective(cd, cl)
-        actual_delta = objective - state.objective
+        actual_delta = (
+            (cd - state.cd) - trim_model.drag_per_lift * (cl - state.cl)
+            if trim_model is not None else objective - state.objective
+        )
         ratio = actual_delta / predicted_delta if predicted_delta < 0.0 else -math.inf
         cl_error = (
             abs(cl - float(self.cfg.objective.target_cl))
@@ -511,7 +545,208 @@ class AdjointOptimizer:
             "actual_surface_x": actual_surface_x,
             "actual_surface_y": actual_surface_y,
             "actual_displacement": actual_displacement,
+            "wall_check": wall_check,
+            "trim_model": trial_trim_model,
         }
+
+    def _brush_wall_check(
+        self, search: BrushSearch, surface: dict[str, np.ndarray],
+        rejected_actual: list[np.ndarray], actual_x: np.ndarray, actual_y: np.ndarray,
+    ) -> dict[str, float | str]:
+        x, y = surface["x"], surface["y"]
+        chord = float(np.ptp(x))
+        actual = actual_y - y
+        if not np.isfinite(actual_x).all() or not np.isfinite(actual_y).all():
+            return {"reason": "nonfinite_deformed_wall"}
+        _, geometry = check_geometry(x, y, actual, self.cfg.constraints)
+        if np.sqrt(np.mean(actual**2)) < .1 * self.cfg.trust_region.minimum_radius:
+            geometry["reason"] = "deformed_wall_step_too_small"
+        if np.max(np.abs(actual_x - x)) > 1e-10*chord:
+            geometry["reason"] = "deformed_wall_chordwise_shift"
+        if search.reference is not None:
+            change = search.reference.change(actual_y)
+            geometry["actual_max_curvature_change"] = change
+            if change > search.cap + 1e-8:
+                geometry["reason"] = "deformed_wall_curvature"
+        if search.window is not None:
+            normalized = (x - x.min()) / chord
+            left, right = search.window
+            frozen = (normalized <= left) | (normalized >= right)
+            frozen_delta = float(np.max(np.abs(actual[frozen])))
+            geometry["actual_frozen_displacement"] = frozen_delta
+            if frozen_delta > 1e-10*chord:
+                geometry["reason"] = "deformed_wall_frozen_displacement"
+        if repeats_rejected(actual, rejected_actual, chord):
+            geometry["reason"] = "duplicate_deformed_wall"
+        return geometry
+
+    def _brush_candidate(
+        self, search: BrushSearch, surface: dict[str, np.ndarray], radius: float,
+        rejected: list[np.ndarray],
+        feedback: list[BrushFeedback] | None = None,
+    ) -> tuple[DirectionResult, np.ndarray, float, dict[str, float | str]] | None:
+        """Find a geometrically distinct brush candidate before starting SU2."""
+        trust = self.cfg.trust_region
+        x, y = surface["x"], surface["y"]
+        chord = float(np.ptp(x))
+        skips = 0
+        while radius >= trust.minimum_radius:
+            primary = search.propose(radius, 0)
+            primary_repeats = primary is not None and repeats_rejected(
+                primary.displacement, rejected, chord,
+            )
+            # A curvature-limited step can stay unchanged as the trust radius
+            # contracts. First halve that actual move. When the half step also
+            # repeats or fails geometry checks, try a different brush set.
+            attempts = [(0, 1.)]
+            if primary_repeats:
+                attempts.append((0, .5))
+            attempts.extend((seed, 1.) for seed in range(1, 5))
+            if rejected:
+                attempts.extend((0, scale) for scale in ((.25, .125) if primary_repeats
+                                                        else (.5, .25, .125)))
+            proposals = {}
+            best = None
+            # A sign reversal at a converged, feasible step is evidence that
+            # the linear model was used too far along that direction. Retest
+            # the same ray before trusting unmeasured directions.
+            failed = feedback[-1] if feedback and feedback[-1].actual >= 0. else None
+            if failed is not None:
+                linear = float(search.gradient @ failed.displacement)
+                penalty = max(item.penalty(failed.displacement) for item in feedback)
+                rms = float(np.sqrt(np.mean(failed.displacement**2)))
+                if linear < 0. and rms > 0. and penalty > 0.:
+                    scale = min(.25, radius / rms, -linear / (2 * penalty))
+                    delta = scale * failed.displacement
+                    corrected = scale * linear + scale**2 * penalty
+                    feasible, geometry = check_geometry(x, y, delta, self.cfg.constraints)
+                    if search.reference is not None:
+                        change = search.reference.change(y + delta)
+                        geometry["max_curvature_change"] = change
+                        feasible = feasible and change <= search.cap + 1e-10
+                    if (feasible and corrected < -1e-12
+                            and scale * rms >= .1 * trust.minimum_radius
+                            and not repeats_rejected(delta, rejected, chord)):
+                        details = {**failed.details, "alternate_seed": failed.details.get("alternate_seed", 0),
+                                   "requested_mode": self.cfg.parameterization.mode,
+                                   "curvature_step_scale": scale,
+                                   "response_strategy": "shorten_rejected_direction",
+                                   "predicted_linear_delta": scale * linear,
+                                   "predicted_response_delta": corrected,
+                                   "response_observations": len(feedback),
+                                   "duplicate_candidates_skipped": skips}
+                        direction = DirectionResult(delta/radius, "bce",
+                            failed.capture, failed.condition, details)
+                        return direction, delta, radius, geometry
+            for alternate, scale in attempts:
+                if alternate not in proposals:
+                    proposals[alternate] = search.propose(radius, alternate) if alternate else primary
+                step = proposals[alternate]
+                if step is None:
+                    continue
+                linear = None
+                corrected = None
+                if feedback:
+                    linear = float(search.gradient @ step.displacement)
+                    penalty = max(item.penalty(step.displacement) for item in feedback)
+                    if penalty > 0.:
+                        scale = min(scale, max(0., -linear / (2 * penalty)))
+                    corrected = scale * linear + scale**2 * penalty
+                    if corrected >= -1e-12:
+                        continue
+                delta = scale * step.displacement
+                if np.sqrt(np.mean(delta**2)) < .1 * trust.minimum_radius:
+                    continue
+                if repeats_rejected(delta, rejected, chord):
+                    skips += 1
+                    continue
+                ok, geometry = check_geometry(x, y, delta, self.cfg.constraints)
+                if search.reference is not None:
+                    change = search.reference.change(y + delta)
+                    geometry["max_curvature_change"] = change
+                    ok = ok and change <= search.cap + 1e-10
+                if ok:
+                    details = {**step.details,
+                               "curvature_step_scale": scale,
+                               "requested_mode": self.cfg.parameterization.mode}
+                    direction = DirectionResult(delta/radius, "bce", step.capture, step.condition, details)
+                    candidate = direction, delta, radius, geometry
+                    if not feedback:
+                        details["duplicate_candidates_skipped"] = skips
+                        return candidate
+                    if best is None or corrected < best[0]:
+                        details["predicted_linear_delta"] = scale * linear
+                        details["predicted_response_delta"] = corrected
+                        details["response_observations"] = len(feedback)
+                        details["response_strategy"] = "compare_brush_sets"
+                        best = corrected, candidate
+            if best is not None:
+                best[1][0].details["duplicate_candidates_skipped"] = skips
+                return best[1]
+            next_radius = radius * trust.shrink_factor
+            if next_radius < trust.minimum_radius <= radius and radius != trust.minimum_radius:
+                radius = trust.minimum_radius
+            else:
+                radius = next_radius
+        return None
+
+    def _initial_brush_trim(self) -> LiftTrim | None:
+        objective = self.cfg.objective
+        if (objective.mode == "fixed_lift"
+                and objective.dcl_dalpha is not None and objective.dcd_dcl is not None):
+            return LiftTrim(objective.dcl_dalpha, objective.dcd_dcl)
+        return None
+
+    def _screen_brush_trial(
+        self, search: BrushSearch, surface: dict[str, np.ndarray],
+        candidate: tuple[DirectionResult, np.ndarray, float, dict],
+        restart: Path, previous_agreement: float | None,
+    ) -> tuple[DirectionResult, np.ndarray, float, dict]:
+        """Shorten the first trial at an accepted design, before SU2_DEF."""
+        if previous_agreement is None or previous_agreement >= self.cfg.trust_region.expand_ratio:
+            return candidate
+        flow = wall_flow(restart, surface)
+        if flow is None:
+            return candidate
+        direction, displacement, radius, _ = candidate
+        scale, details = pressure_step(surface, flow, displacement, previous_agreement)
+        if scale >= 1.:
+            return candidate
+        delta = scale * displacement
+        if np.sqrt(np.mean(delta**2)) < .1 * self.cfg.trust_region.minimum_radius:
+            return candidate
+        feasible, geometry = check_geometry(surface["x"], surface["y"], delta, self.cfg.constraints)
+        if search.reference is not None:
+            change = search.reference.change(surface["y"] + delta)
+            geometry["max_curvature_change"] = change
+            feasible = feasible and change <= search.cap + 1e-10
+        if not feasible:
+            return candidate
+        direction = DirectionResult(delta/radius, direction.stage, direction.capture_fraction,
+            direction.condition, {**direction.details, **details})
+        return direction, delta, radius, geometry
+
+    def _brush_gradient(
+        self, gradient: np.ndarray, lift: np.ndarray | None, trim: LiftTrim | None,
+    ) -> np.ndarray:
+        if trim is None or lift is None:
+            return gradient
+        return gradient + (self.cfg.objective.dcd_dcl - trim.drag_per_lift) * lift
+
+    @staticmethod
+    def _brush_feedback(
+        displacement: np.ndarray, linear: float, result: dict, direction: DirectionResult | None = None,
+    ) -> BrushFeedback | None:
+        actual = result["actual_delta"]
+        if (result["direct_quality"]["passed"] and result["constraint_ok"]
+                and math.isfinite(actual) and actual > linear):
+            actual_displacement = result.get("actual_displacement", displacement)
+            if np.linalg.norm(actual_displacement) > 0.:
+                return BrushFeedback(actual_displacement.copy(), linear, actual,
+                    details=direction.details if direction is not None else {},
+                    capture=direction.capture_fraction if direction is not None else 0.,
+                    condition=direction.condition if direction is not None else 1.)
+        return None
 
     def _next_radius(self, radius: float, ratio: float, accepted: bool) -> float:
         trust = self.cfg.trust_region
@@ -535,6 +770,16 @@ class AdjointOptimizer:
         radius = self.cfg.trust_region.initial_radius
         rows: list[dict[str, Any]] = []
         initial_wall: tuple[np.ndarray, np.ndarray] | None = None
+        wall_order = None
+        reference_curvature = None
+        cached_gradient = None
+        brush_search = None
+        rejected: list[np.ndarray] = []
+        rejected_actual: list[np.ndarray] = []
+        feedback: list[BrushFeedback] = []
+        trim_model = self._initial_brush_trim()
+        previous_agreement = None
+        termination_reason = "attempt_budget"
         initial = {
             "mesh": state.mesh,
             "restart": state.restart,
@@ -551,9 +796,29 @@ class AdjointOptimizer:
             step_started = time.perf_counter()
             step_dir = self.cfg.output / f"step_{attempt:03d}"
             step_dir.mkdir(parents=True, exist_ok=True)
-            surface, gradient, lift_gradient, adjoint_seconds, adjoint_convergence = self._gradient(
-                state, step_dir
+            parameterization = self.cfg.parameterization
+            brush_stage = parameterization.mode == "bce" or (
+                parameterization.mode == "relay" and state.accepted_steps >= parameterization.relay_cst_steps
             )
+            reused = brush_stage and cached_gradient is not None
+            if not reused:
+                surface, gradient, lift_gradient, adjoint_seconds, adjoint_convergence = self._gradient(state, step_dir)
+                if brush_stage:
+                    if wall_order is None:
+                        wall_order = ordered_wall_ids(state.mesh, self.cfg.case.marker)
+                    positions = {int(point): i for i, point in enumerate(surface["id"])}
+                    if set(positions) != set(wall_order):
+                        raise RuntimeError("SU2 sensitivity IDs differ from wall marker nodes")
+                    order = np.array([positions[int(point)] for point in wall_order])
+                    surface = {key: values[order] for key, values in surface.items()}
+                    gradient = gradient[order]
+                    if lift_gradient is not None:
+                        lift_gradient = lift_gradient[order]
+                    cached_gradient = surface, gradient, lift_gradient, adjoint_convergence
+            else:
+                surface, gradient, lift_gradient, adjoint_convergence = cached_gradient
+                adjoint_seconds = 0.0
+                self._emit("基准未变，复用伴随 / Reusing adjoints at the unchanged design")
             if initial_wall is None:
                 initial_wall = (surface["x"].copy(), surface["y"].copy())
                 self._write_airfoil_dat(
@@ -562,53 +827,96 @@ class AdjointOptimizer:
                     title="SU2_adjoint_initial",
                 )
             selection_started = time.perf_counter()
-            direction = build_direction(
-                surface["x"],
-                surface["y"],
-                gradient,
-                self.cfg.parameterization,
-                state.accepted_steps + 1,
-            )
+            if brush_stage:
+                if parameterization.bce_max_curvature_change is not None and reference_curvature is None:
+                    # In relay mode the first D-BCE shape is the local
+                    # reference. The earlier global CST phase can change it.
+                    reference_curvature = WallCurvature(surface["x"], surface["y"])
+                if brush_search is None:
+                    model_gradient = self._brush_gradient(gradient, lift_gradient, trim_model)
+                    brush_search = BrushSearch(surface["x"], surface["y"], model_gradient,
+                                               parameterization, reference_curvature)
+                candidate = self._brush_candidate(brush_search, surface, radius, rejected, feedback)
+                if candidate is None:
+                    termination_reason = "no_distinct_feasible_brush"
+                    self._emit("无不同的可行笔刷候选 / No distinct feasible brush candidate")
+                    break
+                if not rejected:
+                    candidate = self._screen_brush_trial(
+                        brush_search, surface, candidate, state.restart, previous_agreement,
+                    )
+                direction, displacement, trial_radius, geometry = candidate
+                if "pressure_step_scale" in direction.details:
+                    self._emit(
+                        "局部压力恢复限制首次试算步长 / Pressure recovery limited first trial: "
+                        f"{direction.details['pressure_step_scale']:.3f}"
+                    )
+                if direction.details["duplicate_candidates_skipped"]:
+                    self._emit(
+                        f"跳过重复形变 / Skipped repeated wall shapes: "
+                        f"{direction.details['duplicate_candidates_skipped']}"
+                    )
+            else:
+                direction = build_direction(surface["x"], surface["y"], gradient,
+                                            parameterization, state.accepted_steps + 1)
+                trial_radius = radius
+                while True:
+                    displacement = trial_radius * direction.values
+                    feasible, geometry = check_geometry(surface["x"], surface["y"], displacement,
+                                                        self.cfg.constraints)
+                    if feasible:
+                        break
+                    trial_radius *= self.cfg.trust_region.shrink_factor
+                    if trial_radius < self.cfg.trust_region.minimum_radius:
+                        raise RuntimeError("No feasible geometry step above minimum trust radius: " + str(geometry))
             self._emit(
                 f"几何方向：{direction.stage}，捕获率={direction.capture_fraction:.4f}，"
                 f"条件数={direction.condition:.3e}"
             )
-            feasible = False
-            geometry: dict[str, float | str] = {}
-            trial_radius = radius
-            while trial_radius >= self.cfg.trust_region.minimum_radius:
-                displacement = trial_radius * direction.values
-                feasible, geometry = check_geometry(
-                    surface["x"], surface["y"], displacement, self.cfg.constraints
-                )
-                if feasible:
-                    break
-                trial_radius *= self.cfg.trust_region.shrink_factor
             selection_seconds = time.perf_counter() - selection_started
-            if not feasible:
-                raise RuntimeError(
-                    "No feasible geometry step above minimum trust radius: "
-                    + str(geometry)
-                )
-            fixed_slope = float(gradient @ direction.values)
-            lift_slope = (
-                float(lift_gradient @ direction.values) * trial_radius
-                if lift_gradient is not None else 0.0
-            )
-            predicted_delta = fixed_slope * trial_radius
+            lift_slope = float(lift_gradient @ displacement) if lift_gradient is not None else 0.0
+            model_gradient = brush_search.gradient if brush_stage else gradient
+            linear_delta = float(model_gradient @ displacement)
+            predicted_delta = float(direction.details.get("predicted_response_delta", linear_delta))
+            prediction_trim = trim_model if brush_stage else None
             if predicted_delta >= 0.0:
                 raise RuntimeError("Selected direction is not a descent direction")
-            trial, result = self._trial(
-                state,
-                step_dir,
-                surface,
-                displacement,
-                predicted_delta,
-                lift_slope,
-                direction.details,
-                trial_radius,
-            )
+            try:
+                trial, result = self._trial(
+                    state, step_dir, surface, displacement, predicted_delta, lift_slope,
+                    direction.details, trial_radius,
+                    wall_acceptance=(
+                        lambda x, y: self._brush_wall_check(brush_search, surface, rejected_actual, x, y)
+                    ) if brush_stage else None,
+                    trim_model=prediction_trim,
+                )
+                geometry.update(result.get("wall_check", {}))
+            except RejectedWall as exc:
+                geometry.update(exc.geometry)
+                self._emit(f"跳过正问题 / Skipped direct CFD: {exc}")
+                trial = state
+                result = dict(accepted=False, predicted_delta=predicted_delta,
+                              actual_delta=0., acceptance_ratio=0., corrections=[],
+                              deform_seconds=exc.deform_seconds, direct_seconds=0.,
+                              direct_quality={"passed":False,"status":"skipped_wall_check"},
+                              cl_error=0., aoa_constraint_active=False, constraint_ok=False)
             accepted = bool(result["accepted"])
+            if brush_stage:
+                if accepted:
+                    previous_agreement = float(result["actual_delta"]) / linear_delta
+                    cached_gradient = None
+                    brush_search = None
+                    rejected.clear()
+                    rejected_actual.clear()
+                    feedback.clear()
+                    trim_model = result.get("trim_model", trim_model)
+                else:
+                    rejected.append(displacement.copy())
+                    observation = self._brush_feedback(displacement, linear_delta, result, direction)
+                    if observation is not None:
+                        feedback.append(observation)
+                    if "actual_displacement" in result:
+                        rejected_actual.append(result["actual_displacement"].copy())
             if accepted:
                 state = trial
                 accepted_x = np.asarray(result["actual_surface_x"], dtype=float)
@@ -639,11 +947,13 @@ class AdjointOptimizer:
                 "cd": trial.cd,
                 "objective": trial.objective,
                 "predicted_delta": result["predicted_delta"],
+                "predicted_linear_delta": linear_delta,
                 "actual_delta": result["actual_delta"],
                 "acceptance_ratio": ratio,
                 "capture_fraction": direction.capture_fraction,
                 "geometry_condition": direction.condition,
                 "adjoint_seconds": adjoint_seconds,
+                "adjoint_reused": reused,
                 "adjoint_convergence": adjoint_convergence,
                 "direct_quality": result["direct_quality"],
                 "selection_seconds": selection_seconds,
@@ -656,11 +966,14 @@ class AdjointOptimizer:
                 "cl_error": result["cl_error"],
                 "aoa_constraint_active": result["aoa_constraint_active"],
                 "constraint_ok": result["constraint_ok"],
+                "lift_per_degree": prediction_trim.lift_per_degree if prediction_trim else None,
+                "drag_per_lift": prediction_trim.drag_per_lift if prediction_trim else None,
             }
             rows.append(row)
             detail = (
                 "，正问题未收敛 / direct solve did not converge"
-                if not result["direct_quality"]["passed"] else ""
+                if not result["direct_quality"]["passed"]
+                and result["direct_quality"].get("status") != "skipped_wall_check" else ""
             )
             self._emit(
                 f"{'接受' if accepted else '拒绝'}：CD={trial.cd:.9f}，CL={trial.cl:.9f}，"
@@ -670,7 +983,8 @@ class AdjointOptimizer:
                 json.dumps(json_ready(row), ensure_ascii=False, indent=2), encoding="utf-8"
             )
             self._write_summary(initial, state, rows, time.perf_counter() - started)
-        summary = self._write_summary(initial, state, rows, time.perf_counter() - started)
+        summary = self._write_summary(initial, state, rows, time.perf_counter() - started,
+                                      termination_reason=termination_reason)
         self._emit(
             f"优化结束：接受 {state.accepted_steps} 步，总耗时 {summary['total_seconds']:.2f} s"
         )
@@ -682,12 +996,15 @@ class AdjointOptimizer:
         state: DesignState,
         rows: list[dict[str, Any]],
         seconds: float,
+        *,
+        termination_reason: str = "in_progress",
     ) -> dict[str, Any]:
         payload = {
             "configuration": str(self.cfg.source),
             "parameterization": self.cfg.parameterization.mode,
             "objective_mode": self.cfg.objective.mode,
             "status": "accepted" if state.accepted_steps else "no_accepted_step",
+            "termination_reason": termination_reason,
             "initial": initial,
             "final": {
                 "mesh": state.mesh,

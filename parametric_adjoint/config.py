@@ -54,6 +54,8 @@ class Parameterization:
     bce_candidates: int = 1200
     bce_min_half_width: float = 0.05
     bce_min_support_points: int = 12
+    bce_max_curvature_change: float | None = 0.6
+    bce_window: tuple[float, float] | None = None
     endpoint_margin: float = 0.02
     endpoint_taper: bool = True
     shape_mode: str = "camber"
@@ -175,6 +177,15 @@ def _validate(cfg: StudyConfig) -> None:
         raise ValueError("bce_min_half_width must lie between 0 and 0.5")
     if cfg.parameterization.bce_min_support_points < 6:
         raise ValueError("bce_min_support_points must be >= 6")
+    cap = cfg.parameterization.bce_max_curvature_change
+    if cap is not None and (not math.isfinite(cap) or cap <= 0):
+        raise ValueError("bce_max_curvature_change must be finite and positive, or null")
+    window = cfg.parameterization.bce_window
+    if window is not None and (
+        cfg.parameterization.mode != "bce" or not isinstance(window, (list, tuple))
+        or len(window) != 2 or not 0 <= window[0] < window[1] <= 1
+    ):
+        raise ValueError("bce_window requires pure D-BCE and two ordered bounds in [0, 1]")
     if not 4 <= cfg.parameterization.ffd_chordwise_points <= 40:
         raise ValueError("ffd_chordwise_points must lie between 4 and 40")
     if not 0.0 <= cfg.parameterization.ffd_x_margin <= 0.5:
