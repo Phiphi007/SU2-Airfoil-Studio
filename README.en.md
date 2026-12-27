@@ -1,162 +1,101 @@
 <div align="center">
 
-<img src="assets/branding/su2_airfoil_studio_icon_v3.png" alt="SU2 Airfoil Studio" width="96">
+# SU2 Airfoil Studio Community · V1.0.5
 
-# SU2 Airfoil Studio
+**2D airfoil design, SU2 flow simulation and discrete-adjoint optimization**
 
-### A desktop environment for 2-D airfoil design, structured meshing, SU2 and discrete-adjoint optimization
-
-**[简体中文](README.zh-CN.md) | [English](README.en.md) | [Language home](README.md)**
-
-[![Release](https://img.shields.io/github/v/release/Phiphi007/SU2-Airfoil-Studio?display_name=tag&style=flat-square&color=007ACC)](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/latest)
-[![Tests](https://img.shields.io/github/actions/workflow/status/Phiphi007/SU2-Airfoil-Studio/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/Phiphi007/SU2-Airfoil-Studio/actions/workflows/tests.yml)
-[![License](https://img.shields.io/badge/License-MIT-555555.svg?style=flat-square)](LICENSE)
+[简体中文](README.zh-CN.md)　·　[Windows x64 download](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.5)　·　[User manual](docs/MANUAL.en.md)　·　[Release checks](docs/V1.0.5.md)
 
 </div>
 
-![V1.0.1 contour workspace](docs/images/v1.0.1/04_flow_contour.png)
+![Flow field with the chord and angle of attack in Results](docs/images/v1.0.5/en/04_results.png)
 
-## Download and launch
+Design a section and follow it through meshing, simulation and a lift-matched drag comparison in one Qt window. Start with the built-in NACA0012, bring in a DAT file for editing, or solve directly on a Pointwise `.su2` export.
 
-[Bilingual user manual](docs/MANUAL.md) · [Download PDF](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/download/v1.0.4/SU2_Airfoil_Studio_User_Manual_V1.0.4.pdf) · [Pointwise validation](docs/POINTWISE_VALIDATION.md) · [D‑BCE serial comparison](docs/V1.0.3.md)
+## First run
 
-Download `SU2_Airfoil_Studio_V1.0.4_Windows_x64.zip` and its SHA-256 file from [GitHub Releases](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.4). Compare the published hash with `Get-FileHash .\SU2_Airfoil_Studio_V1.0.4_Windows_x64.zip -Algorithm SHA256` in PowerShell, extract the entire folder, and run `SU2_Airfoil_Studio_Qt.exe`.
+1. Download `SU2_Airfoil_Studio_V1.0.5_Windows_x64.zip` and its `.sha256` file from the [V1.0.5 release](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.5). In the download folder, run this PowerShell command and compare the hash with the supplied value.
 
-- Windows 10/11 x64 is supported.
-- SU2 8.5.0 direct, discrete-adjoint and deformation tools plus Gmsh are bundled.
-- Python is not required.
-- Do not copy the main EXE by itself. `_internal`, `solvers`, `assets` and the documentation are part of the runtime.
+   ```powershell
+   Get-FileHash .\SU2_Airfoil_Studio_V1.0.5_Windows_x64.zip -Algorithm SHA256
+   ```
 
-## What it is
+2. On Windows 10/11 x64, extract the entire ZIP and open `SU2_Airfoil_Studio_Qt.exe`. The package includes Qt, VTK, Gmsh and SU2 tools. Keep `_internal` and `solvers` in place.
+3. Choose a writable work directory in the top toolbar. In **Solver**, select RANS, SA, Mach 0.15, an angle of attack of 2° and a Reynolds number of 3,000,000. Select **Recommend settings** on the left. Review and apply the changes, then press `F5` to generate the grid.
+4. Inspect the spacing near the nose and in the wake. Press `F6` to run CFD. Check the residual, CL and CD histories alongside the reliability verdict. Once the trial finishes, press `Ctrl+H` to label the baseline in Case history.
 
-SU2 Airfoil Studio is a professional desktop application for 2-D airfoil design and aerodynamic optimization. Its PySide6 + VTK workspace follows a compact industrial layout. The legacy three-curve BCE editor remains available for manual control-point design, while the resulting geometry is handed without a shape jump to D-BCE, CST, hybrid, CST-to-D-BCE relay or native SU2 FFD optimization. Meshes, logs, convergence plots and contours remain embedded without recurring console windows.
+[Full walkthrough and troubleshooting](docs/MANUAL.en.md) · [External mesh test](docs/POINTWISE_VALIDATION.md)
 
-Core capabilities:
+## A tour of the workspace
 
-- Legacy three-curve BCE editing, constraint modes, undo and DAT export.
-- Mesh-resolved compact-support D-BCE local brushes.
-- CST, D-BCE, hybrid, relay and native SU2 2-D FFD parameterizations.
-- Pointwise-style all-quadrilateral C-H structured meshes.
-- SU2 direct solves, live residual/CL/CD monitoring and two safe stop modes.
-- Configurable VTK contours, pressure plots, reports and discrete-adjoint optimization.
+| Airfoil adjustment | Double-click for detail |
+|:---:|:---:|
+| ![Airfoil and three control curves](docs/images/v1.0.5/en/01_airfoil.png) | ![Camber detail editor](docs/images/v1.0.5/en/06_detail.png) |
 
-## Workspace at a glance
+**Refine the section.** Double-click the thickness, camber or fullness plot. Drag a point or enter a precise value and compare the shape with the dashed original. Use the edit directly, export DAT coordinates, or inspect the D-BCE fit error before moving on.
 
-| Airfoil design | C-H structured mesh |
+| Recommended settings | Mesh inspection |
+|:---:|:---:|
+| ![Proposed parameter changes](docs/images/v1.0.5/en/07_recommend.png) | ![Embedded two-dimensional C-H grid](docs/images/v1.0.5/en/02_mesh.png) |
+
+**Choose a grid for the operating point.** Review the proposed changes before applying them. On the built-in C-H grid, control edge spacing, target Y+, growth and farfield extent. Reuse a grid when its inputs and files pass verification. On an external grid, assign wall and farfield markers and choose a wall condition to solve on the original mesh.
+
+| Convergence monitor | Case history |
+|:---:|:---:|
+| ![Density residual, lift and drag histories](docs/images/v1.0.5/en/03_solver.png) | ![Search and restore cases](docs/images/v1.0.5/en/08_history.png) |
+
+**Review the evidence.** Open **Diagnostics** to investigate stalled residuals, drifting forces or mesh problems. Switch fields or fix the color range for a side-by-side comparison. Save a `.su2proj` file with `Ctrl+S` and open it with `Ctrl+Shift+O`. Keep case folders and the original external mesh with your project.
+
+## Choose a shape parameterization
+
+![Airfoil and native SU2 FFD lattice](docs/images/v1.0.5/en/05_adjoint.png)
+
+| Design goal | Choose in Adjoint Optimization |
 |---|---|
-| ![BCE airfoil design](docs/images/v1.0.1/01_airfoil_design.png) | ![C-H mesh](docs/images/v1.0.1/02_structured_mesh.png) |
-| **Live solver monitor** | **Results and contours** |
-| ![Residuals and forces](docs/images/v1.0.1/03_solver_monitor.png) | ![VTK contour](docs/images/v1.0.1/04_flow_contour.png) |
+| Change the overall shape with a few coefficients | CST |
+| Refine camber or thickness locally | D-BCE |
+| Use global and local variables in the same step | Hybrid |
+| Start with a global search and finish with local adjustments | CST → D-BCE relay |
+| Inspect the control lattice and use SU2 free-form deformation | SU2 native FFD |
 
-> The solver screenshot demonstrates live monitoring. Its transonic trial does not satisfy this project's convergence criteria and is not presented as validated CFD data.
+Select a converged direct-flow case. To preserve lift, choose **Fixed CL** and use the measured baseline CL as the target. Check accepted steps, actual lift error and geometric limits. Keep the baseline if all trials are rejected. A reduction in drag at fixed incidence can come with a loss of lift.
+
+## How BCE and D-BCE work
+
+The manual BCE editor uses three Bézier curves for thickness scale, camber and fullness. Each center X defines a local ellipse with upper and lower arcs y₊ and y₋. The two envelopes form the section.
+
+```math
+q(t)=\sum_{i=0}^n \binom{n}{i}(1-t)^{n-i}t^i q_i,\qquad q\in\{h,\alpha,\beta\}.
+```
+
+```math
+y_u(x)=\sup_X y_+(x;X),\qquad y_l(x)=\inf_X y_-(x;X).
+```
+
+The ellipse that defines the envelope can change, causing jumps in local derivatives. D-BCE describes displacements with smooth brushes. For center ξ and half-width w, define `s = (x − ξ) / w`. The displacement vanishes when `|s| ≥ 1`. Inside the support the brush is
+
+```math
+\phi(x)=\exp\left(1-\frac{1}{1-s^2}\right) \quad (|s| < 1).
+```
+
+Moving both surfaces together changes camber. Moving them in opposite directions changes half-thickness. Narrower brushes require finer wall resolution. See the [mathematical notes](docs/MATHEMATICS.md).
 
 ## V1.0.2 adjoint validation
 
-The Windows portable build ran a fixed-lift NACA0012 case with SU2 8.5.0, Euler, Mach 0.75, a baseline AoA of 2°, and 5,846 quadrilateral cells. One native 2-D FFD step was accepted.
+This archived example shows how to verify drag reduction at matched lift. Native FFD accepted one step on NACA0012 with Euler flow, Mach 0.75, an initial angle of 2° and 5,846 quadrilaterals.
 
-| Metric | Baseline | Accepted FFD candidate |
+| Metric | Baseline | Accepted candidate |
 |---|---:|---:|
-| CD | 0.0113959066 | 0.0100474708 (**−11.83%**) |
 | CL | 0.3722045985 | 0.3722051727 |
-| Target CL and tolerance | 0.372204423 | Absolute error 7.50×10⁻⁷ within 2×10⁻⁵ |
-| Wall time including baseline solve | — | **63.91 s** |
+| CD | 0.0113959066 | 0.0100474708 |
 
-The tests also reproduced a diverging Mach 1.6 RANS adjoint and blocked it before gradient projection. A separate candidate met the lift and trust-region criteria but was rejected after its 10-iteration flow correction. Changing the baseline AoA to 2.1° triggered a fresh solve that reached the log-density residual target of −8. Qt reported zero accepted steps explicitly, and stopping an active study left no SU2 child process. The focused suite passed 49 tests and 20 subtests. The measured drag reduction applies to this Euler case and mesh.
+Target CL was 0.372204423 with a tolerance of 0.00002. CD fell by 11.83% in 63.91 seconds including the baseline solve. Euler excludes skin friction, and the gain depends on the operating point, mesh and settings. This example illustrates the acceptance check. See [V1.0.5 checks](docs/V1.0.5.md) for the current release.
 
-For the workflow, see [Discrete-adjoint optimization](#7-discrete-adjoint-optimization) and the [V1.0.2 guide](docs/V1.0.2.md).
+[Archived FFD setup](docs/V1.0.2.md) · [Serial D-BCE comparison](docs/V1.0.3.md) · [NACA0012 fixed-lift walkthrough](examples/case_studies/naca0012_dbce_fixed_lift/CASE_STUDY.md)
 
-## Earlier D-BCE end-to-end result
+## Run and test from source
 
-On 2026-11-23, a strict fixed-lift NACA0012 workflow was completed with SU2 8.5.0. The baseline was continued for 2400 iterations until its force window stabilized, followed by local-polar measurements, DRAG/LIFT discrete adjoints, DOT, four-variable D-BCE, SU2_DEF and three angle-of-attack trim solves. Conditions were Mach 0.15 and Re=3×10⁶ with `CLtarget=0.21585257`.
-
-| Metric | Baseline | Optimized | Change |
-|---|---:|---:|---:|
-| CD | 0.02112409 | 0.02099670 | **−0.6031%** |
-| CL | 0.21585257 | 0.21584208 | −0.00486% |
-| Absolute CL error | — | 1.0485×10⁻⁵ | Pass |
-| CL/CD | 10.21831 | 10.27981 | **+0.6018%** |
-| Density residual log10 | −6.7034 | −7.7034 | Lower |
-| Optimization after calibration | — | **544.58 s** | Measured |
-| Full workflow | — | **856.04 s** | Measured |
-
-![Measured performance comparison](examples/case_studies/naca0012_dbce_fixed_lift/performance_comparison.png)
-
-See the [case study](examples/case_studies/naca0012_dbce_fixed_lift/CASE_STUDY.md) for configurations, raw SU2 histories, before/after DAT files, reproduction scripts and the audit explaining why an unconverged baseline once created a false 3.078% drag-reduction claim. This supports about 0.60% fixed-lift improvement for this condition; it is not a universal claim that D-BCE outperforms CST.
-
-## Workflow
-
-### 1. Workspace and airfoil
-
-Select a working directory first. Start from a built-in NACA section, import a Selig-order `.dat`, or use an existing `.su2` mesh as the solver input. Generated files go to the current case directory and the source DAT is never overwritten.
-
-### 2. Legacy BCE manual design
-
-The editor starts from an analytic sharp-trailing-edge NACA0012 and retains red control points for the three Bézier curves `h(x)`, `α(x)` and `β(x)`. BCE contributes increments relative to its fitted baseline, so startup and reset preserve the exact target. Free, Lock thickness and Lock camber modes, drag sensitivity, undo, restore, stable limits and invalid-geometry blocking are included.
-
-### 3. D-BCE handoff and local brushes
-
-The manual geometry becomes the exact downstream baseline; compact brushes define optimization directions rather than replacing the edited curve. The dictionary enforces a minimum brush half-width and enough CFD wall support nodes, preventing a continuous brush from becoming faceted or oscillatory after discretization.
-
-### 4. Mesh generation
-
-Configure surface samples, global refinement, leading/trailing-edge sizes, target Y+, boundary-layer growth and farfield scale. The mesh view is strictly two-dimensional with zoom and pan only. Changing geometry or mesh settings highlights the update button. Inspect leading-edge resolution, first-layer height, growth, block interfaces, minimum Jacobian and maximum aspect ratio. In Qt, choose **File → Open SU2 mesh**, then assign the wall and farfield markers to solve directly on a Pointwise/Gmsh export. See the [bilingual manual](docs/MANUAL.md).
-
-### 5. Solver
-
-Set Mach, Reynolds number, angle of attack, turbulence model, CFL, iterations and residual target. Logs, density residual, CD and CL are displayed together.
-
-- **Pause/Resume:** suspend or resume the actual SU2 child process.
-- **Stop now:** terminate immediately while retaining files already written.
-- **Stop after save:** wait for the next output cycle and stable flow/restart files.
-
-A normal process exit is not automatically labeled converged. Inspect final residuals and late force windows.
-
-### 6. Results and contours
-
-The Results page displays Mach, pressure, Cp, temperature, Y+ and other arrays. Jet, Turbo, Viridis, Plasma, Coolwarm and grayscale maps are available with automatic or manual limits. Enable chord/AoA annotations and choose overlay position plus black or white text.
-
-### 7. Discrete-adjoint optimization
-
-1. In **Solver**, set the operating conditions and run a direct solve. Keep the case directory containing `mesh.su2`, `run.cfg`, and the flow restart file.
-2. In **Adjoint Optimization**, select that case. Choose CST, D-BCE, hybrid, CST→D-BCE relay, or **SU2 native FFD**. For the fixed-lift example, enter target CL `0.372204423` and use the 8×2 FFD lattice. Set the design constraints and start the study.
-3. Follow the output log and attempt table. The optimizer recomputes the baseline. A change to Mach, AoA, Reynolds number, or temperature starts the baseline from freestream. If the flow solve reaches its iteration limit before convergence, increase the iteration budget in **Solver** and retry.
-4. Open `airfoil_comparison.png` and `final_airfoil.dat` in the study folder after a step is accepted. FFD also shows the airfoil and lattice overlay in Qt. With zero accepted steps, the baseline is retained and the UI reports that outcome. **Stop** ends the worker and its SU2 child processes.
-
-## BCE and D-BCE mathematics
-
-### Legacy BCE
-
-For `q∈{h,α,β}`, each control function is a Bézier curve:
-
-$$
-q(t)=\sum_{i=0}^{n}\binom{n}{i}(1-t)^{n-i}t^i q_i.
-$$
-
-The final airfoil is the upper and lower envelope of the local ellipse family:
-
-$$
-y_u(x)=\sup_{X}\,y_+(x;X),
-\qquad
-y_l(x)=\inf_{X}\,y_-(x;X).
-$$
-
-Legacy BCE is intuitive for manual design, but trigonometric coupling, sensitivity growth near `D=0` and envelope-owner switching degrade a high-dimensional Jacobian. It is therefore retained primarily as an interactive designer.
-
-### D-BCE
-
-For center `c` and half-width `w`, let `s=(x-c)/w`:
-
-$$
-\phi_{c,w}(x)=
-\begin{cases}
-\exp\!\left(1-\dfrac{1}{1-s^2}\right), & |s|<1,\\
-0, & |s|\ge1.
-\end{cases}
-$$
-
-This is a strictly local $C^\infty$ brush. Camber columns `[φ;φ]` and thickness columns `[φ;−φ]` are naturally decoupled. Candidate columns pass support-node gates, scaling, QR orthogonalization and trust-region control. See [Mathematics](docs/MATHEMATICS.md) for the full derivation.
-
-## Source run and tests
+Portable users can skip this section. With Python 3.11 or 3.12 installed and the SU2 binary directory on PATH, run the following in the repository root. The second block runs local regression tests.
 
 ```powershell
 .\Setup_Windows.bat
@@ -164,22 +103,9 @@ This is a strictly local $C^\infty$ brush. Camber columns `[φ;φ]` and thicknes
 ```
 
 ```powershell
-py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m pytest tests/test_qt_frontend.py -v
+.\.venv\Scripts\python.exe -m pytest tests/test_qt_frontend.py tests/test_project_tools.py -q
 ```
 
-## Engineering limits
-
-- One successful optimization does not replace a grid-independence study.
-- Fixed-AoA drag reduction is not fixed-lift drag reduction.
-- Display smoothing cannot repair under-resolved geometry or CFD error.
-
-## License
-
-The project is released under the [MIT License](LICENSE). Bundled components retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
----
-
-**[简体中文](README.zh-CN.md) | [Back to language home](README.md)**
+[MIT license](LICENSE)　·　[Third-party notices](THIRD_PARTY_NOTICES.md)　·　[Home](README.md)

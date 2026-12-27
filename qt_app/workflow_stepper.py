@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 
@@ -23,7 +23,7 @@ class WorkflowStepper(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
-        self.setMinimumWidth(176)
+        self._fit_labels()
         self.setMinimumHeight(int(self._margin_top * 2 + self._spacing * max(1, len(labels) - 1)))
         self.setAccessibleName("Workflow steps")
 
@@ -39,7 +39,15 @@ class WorkflowStepper(QWidget):
         if len(labels) != len(self._labels):
             raise ValueError("Workflow label count cannot change.")
         self._labels = list(labels)
+        self._fit_labels()
         self.update()
+
+    def _fit_labels(self) -> None:
+        font = QFont(self.font())
+        font.setPointSize(10)
+        font.setBold(True)
+        metrics = QFontMetrics(font)
+        self.setMinimumWidth(max([176] + [56 + metrics.horizontalAdvance(s) for s in self._labels]))
 
     def setCurrentStep(self, index: int) -> None:  # noqa: N802
         index = max(0, min(len(self._labels) - 1, int(index)))
@@ -174,4 +182,3 @@ class WorkflowStepper(QWidget):
                 label,
             )
             label_font.setBold(False)
-

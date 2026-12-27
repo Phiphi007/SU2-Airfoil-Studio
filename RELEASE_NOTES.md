@@ -1,5 +1,19 @@
 # 发布说明 / Release Notes
 
+## V1.0.5 · Community
+
+[中文说明书](docs/MANUAL.zh-CN.md) · [English manual](docs/MANUAL.en.md) · [实测记录 / Release checks](docs/V1.0.5.md)
+
+- 双击贝塞尔曲线打开精调窗口。选择 D-BCE 重拟合后，预览、网格和求解沿用确认的翼型。重新编辑控制点会切回手调几何。
+- 可按工况预览推荐设置，复用通过核验的网格，并在求解前检查可用磁盘空间。结合残差和升阻力变化查看诊断建议。
+- 保存和恢复 `.su2proj` 工程，在历史中查找、标记和重新打开算例。保存工程后仍须保留原始外部网格及算例目录。
+- 双语说明书包含 16 张界面截图。便携包附带 Qt、VTK、Gmsh 和 SU2，完整解压后运行。
+
+- Double-click a Bézier curve for detailed edits. After accepting a D-BCE refit, preview, meshing and CFD use the same section. Editing control points again returns to the manual shape.
+- Review suggested settings for the operating point, reuse verified grids and check free space before solving. Inspect diagnostics based on residual and lift/drag histories.
+- Save and restore `.su2proj` files, find and label previous cases, and reopen their results. Keep external meshes and case folders alongside the project.
+- The online manuals include 16 screenshots in Chinese and English. Extract the complete Windows package to use the bundled Qt, VTK, Gmsh and SU2 tools.
+
 ## V1.0.4
 
 - Qt 支持导入单区二维 `.su2` 网格，在界面中指定翼面和远场标记，并保留原始网格直接运行 SU2。The Qt app imports single-zone 2D `.su2` meshes, assigns wall and farfield markers in the UI, and runs SU2 on an exact copy of the input mesh.

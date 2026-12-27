@@ -1,6 +1,6 @@
 # SU2 Airfoil Studio 使用教程 / User Guide
 
-V1.0.4 的 Qt 全流程说明、截图及练习见[中英双语使用说明书](MANUAL.md)。See the [bilingual user manual](MANUAL.md) for the V1.0.4 Qt workflow, illustrations, and full exercise.
+V1.0.5 的 Qt 操作步骤、截图及练习见[中文说明书](MANUAL.zh-CN.md)。See the [English manual](MANUAL.en.md) for the V1.0.5 Qt workflow, screenshots and practice case.
 
 ## 1. 安装与首次启动 / Installation and first launch
 

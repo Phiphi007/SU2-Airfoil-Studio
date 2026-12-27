@@ -116,8 +116,11 @@ def main() -> int:
         (ROOT / "docs" / "QT_MIGRATION.md", output / "QT_MIGRATION.md"),
         (ROOT / "THIRD_PARTY_NOTICES.md", output / "THIRD_PARTY_NOTICES.md"),
         (ROOT / "LICENSE", output / "LICENSE"),
+        (ROOT / "assets" / "branding" / "su2_airfoil_studio_icon_v3.png",
+         output / "assets" / "branding" / "su2_airfoil_studio_icon_v3.png"),
     ):
         if source.is_file():
+            destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
     if (ROOT / "docs").is_dir():
         if (output / "docs").is_dir():

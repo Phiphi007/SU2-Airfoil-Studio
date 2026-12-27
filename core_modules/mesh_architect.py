@@ -620,6 +620,30 @@ def _coons_patch(
     return patch
 
 
+def _spread_wake_layers(grid: FloatArray, chord: float) -> FloatArray:
+    """Expand the two H-blocks away from the cut, leaving all four corners fixed.
+
+    Each layer gains the same spacing close to the wake axis. Taper the
+    displacement to zero at the far boundary. The saturation protects tall
+    grids against excessive compression at the outermost row.
+    """
+    height = grid[-1, :, 1] - grid[0, :, 1]
+    if chord <= 0 or np.any(np.abs(height) < 1.e-12 * chord):
+        raise ValueError("Invalid wake height or chord.")
+    fraction = (grid[:, :, 1] - grid[0, :, 1]) / height
+    distance = grid[0, :, 0] - grid[0, 0, 0]
+    increment = 0.00015 * distance * (1. + 3. * distance / (chord + distance))
+    layers = len(grid) - 1
+    unit = np.abs(height) / layers
+    # Keep the near wake unchanged by the cap. C1 blend to a 22% limit.
+    excess = np.maximum(0., increment - 0.12 * unit)
+    increment = np.minimum(increment, 0.12 * unit) + excess / (1. + excess / (0.10 * unit))
+    result = grid.copy()
+    result[:, :, 1] += (np.sign(height) * np.arange(layers + 1)[:, None]
+                        * increment * (1. - fraction))
+    return result
+
+
 def _hermite_grid(
     start: FloatArray,
     end: FloatArray,
@@ -769,6 +793,7 @@ def _build_strict_sharp_ch_grid(
     trailing_lower_size_pct: float,
     wake_refinement: float,
     progress_callback: Callable[[float, str], None] | None = None,
+    spread_wake: bool = False,
 ) -> tuple[FloatArray, IntArray, dict[str, IntArray], dict[str, float | int | str]]:
     """生成尖后缘三块 C-H 外场与一个贴壁 C 形附面层块。"""
     progress = progress_callback or (lambda value, label: None)
@@ -1081,8 +1106,18 @@ def _build_strict_sharp_ch_grid(
         )
 
     progress(75, "合并网格并检查 Jacobian / Merge blocks and inspect Jacobian")
+    # Apply only after selecting the original C-grid. Re-scoring candidates
+    # with the new wake could silently change the C-grid and cell budget.
+    if spread_wake:
+        blocks = [(name, _spread_wake_layers(grid, chord) if name.endswith("_h_wake")
+                   else grid, periodic) for name, grid, periodic in blocks]
     nodes, quads, block_ids = _merge_structured_blocks(blocks, chord)
     quality = _quality_metrics(nodes, quads)
+    if spread_wake and not (quality["minimum_signed_area"] > 0.
+                            and quality["minimum_angle_deg"] >= 30.
+                            and quality["minimum_scaled_jacobian"] >= .40):
+        raise RuntimeError("尾迹扩张后的网格未通过质量检查，请关闭扩张或调整网格。"
+                           " Wake quality check failed. Disable spreading or revise the mesh.")
     bl_grid = next(grid for name, grid, _ in blocks if name == "boundary_layer_c")
     wall_tangent = np.diff(bl_grid[0], axis=0)
     first_radial = .5 * ((bl_grid[1] - bl_grid[0])[:-1]
@@ -1139,6 +1174,8 @@ def _build_strict_sharp_ch_grid(
         "wake_refinement": wake_refinement,
         "wake_length_chords": farfield_chords,
         "wake_boundary_spreading_angle_deg": 0.0,
+        "wake_layer_spreading": spread_wake,
+        "wake_outlet_first_spacing_pct": float(abs(upper_wake[1, -1, 1] - upper_wake[0, -1, 1]) / chord),
         "wake_streamwise_nodes": len(wake_x),
         "wake_streamwise_first_cell_pct": float((wake_x[1] - wake_x[0]) / chord),
         "wake_streamwise_last_cell_pct": float((wake_x[-1] - wake_x[-2]) / chord),
@@ -1294,6 +1331,7 @@ def generate_mesh(
     show_gui: bool = False,
     terminal_output: bool = True,
     leading_edge_size_pct: float | None = None,
+    spread_wake: bool = False,
 ) -> Path:
     """生成严格尖后缘多块 C-H 型全四边形网格并写出 ``mesh.su2``。"""
     del wall_size_pct  # 兼容旧调用；全结构网格的切向尺寸由全局加密系数控制。
@@ -1364,6 +1402,7 @@ def generate_mesh(
         trailing_lower_size_pct,
         wake_refinement,
         progress_callback=progress,
+        spread_wake=spread_wake,
     )
     metadata["farfield_base_chords"] = farfield_chords
     metadata["domain_scale"] = domain_scale
@@ -1442,6 +1481,7 @@ def generate_mesh_subprocess(
     process_control: ProcessController | None = None,
     python_executable: str | Path | None = None,
     leading_edge_size_pct: float | None = None,
+    spread_wake: bool = False,
 ) -> Path:
     """在独立进程中生成/预览网格，保持桌面界面响应。"""
     del trailing_edge_radius_pct
@@ -1491,6 +1531,8 @@ def generate_mesh_subprocess(
         "--wake-refinement",
         f"{wake_refinement:.17g}",
     ]
+    if spread_wake:
+        command.append("--spread-wake")
     if show_gui:
         command.append("--show-gui")
 

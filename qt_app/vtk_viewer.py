@@ -277,6 +277,12 @@ class VTKView(QWidget):
     def load_su2(self, path: str | Path) -> None:
         self.load_mesh(read_mesh(path))
 
+    def refresh_mesh_metadata(self, path: Path) -> None:
+        """Preserve the view when the backend has verified an identical mesh."""
+        self.source_path = path.resolve()
+        self.case_metadata = _case_metadata(self.source_path.parent)
+        self._refresh_annotations()
+
     def load_mesh(
         self, imported: ImportedMesh, *, case_metadata: dict[str, object] | None = None,
     ) -> None:
@@ -758,4 +764,3 @@ class VTKView(QWidget):
         writer.SetInputConnection(capture.GetOutputPort())
         writer.Write()
         return target
-

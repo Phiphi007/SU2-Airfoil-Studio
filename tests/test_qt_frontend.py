@@ -18,6 +18,8 @@ from qt_app.main_window import MainWindow  # noqa: E402
 from qt_app.theme import apply_industrial_theme  # noqa: E402
 from qt_app.vtk_viewer import _case_metadata  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("studio_settings")
+
 
 @pytest.fixture(scope="module")
 def application():
@@ -211,10 +213,106 @@ def test_live_contour_refreshes_only_stable_new_field(application, tmp_path: Pat
     )
     window._active_backend_mode = "solve"
     window._active_backend_output = case
+    window.tabs.setCurrentIndex(4)
     window._refresh_live_flow()
+    assert window.tabs.currentIndex() == 4
     assert loaded == [(flow, False)]
     window._refresh_live_flow()
     assert len(loaded) == 1
+    window.close()
+    application.processEvents()
+
+
+def test_reuse_request_and_inflight_changes(application, tmp_path, monkeypatch):
+    window = MainWindow()
+    window.workdir_edit.setText(str(tmp_path))
+    window._set_language("en")
+    case = tmp_path / "Qt_mesh"
+    case.mkdir()
+    (case / "mesh.su2").write_text("test")
+    (case / "mesh_manifest.json").write_text("{}")
+    window._generated_mesh_case = case
+    window._mark_mesh_current()
+    window.aoa.setValue(4.04)
+    assert not window.mesh_update_button.isEnabled()
+    assert "reuse" in window.solver_mesh_source.text()
+    window.subsonic_preset.setChecked(True)
+    assert window.cfl.value() == 900 and window.iterations.value() == 2600
+    assert window.wake_profile.isEnabled()
+    window.wake_profile.setCurrentIndex(1)
+    assert window.mesh_update_button.isEnabled()
+    assert window._parameters()["wake_profile"] == "spread"
+    window._mark_mesh_current()
+    window.wake_profile.setCurrentIndex(2)
+    assert not window.mesh_update_button.isEnabled()
+    assert window._parameters()["wake_profile"] == "pressure"
+    window._set_language("zh")
+    assert "压力重构" in window.wake_profile.currentText()
+    window._set_language("en")
+    window.mach.setValue(0.8)
+    assert not window.wake_profile.isEnabled()
+    assert window._parameters()["wake_profile"] == "original"
+    assert window.mesh_update_button.isEnabled()
+    window._mark_mesh_current()
+    assert not window.subsonic_preset.isChecked() and not window.subsonic_preset.isEnabled()
+    assert window.cfl.value() == 5 and window.iterations.value() == 1000
+    window.mach.setValue(.15)
+    window.aoa.setValue(0.)
+    window.solver.setCurrentText("EULER")
+    window.subsonic_preset.setChecked(True)
+    assert window.cfl.value() == 100 and window.mesh_update_button.isEnabled()
+    assert not window.y_plus.isEnabled() and window._parameters()["subsonic_euler"]
+    window._mark_mesh_current()
+    assert window.wake_profile.isEnabled()
+    window.wake_profile.setCurrentIndex(window.wake_profile.findData("euler_te"))
+    assert window._parameters()["wake_profile"] == "euler_te"
+    assert window.mesh_update_button.isEnabled()
+    window._mark_mesh_current()
+    window.wake_profile.setCurrentIndex(window.wake_profile.findData("euler_balance"))
+    assert window._parameters()["wake_profile"] == "euler_balance"
+    assert window.mesh_update_button.isEnabled()
+    window.solver.setCurrentText("RANS")
+    assert not window.subsonic_preset.isChecked() and window.y_plus.isEnabled()
+    window.turbulence.setCurrentText("SST")
+    window.subsonic_preset.setChecked(True)
+    assert window.cfl.value() == 650 and window._parameters()["low_mach_sst"]
+    assert not window._parameters()["low_mach_sa"]
+    assert window._parameters()["wake_profile"] == "pressure"
+    assert not window.wake_profile.isEnabled()
+    assert window.sst_scheme.isEnabled() and window._parameters()["sst_scheme"] == "baseline"
+    window._mark_mesh_current()
+    window.sst_scheme.setCurrentIndex(2)
+    assert window._parameters()["sst_scheme"] == "gg2"
+    assert not window.mesh_update_button.isEnabled()
+    window._set_language("zh")
+    assert "二阶" in window.sst_scheme.currentText()
+    window._set_language("en")
+    window.turbulence.setCurrentText("SA")
+    assert not window.sst_scheme.isEnabled() and window._parameters()["sst_scheme"] == "baseline"
+    assert not window.subsonic_preset.isChecked() and window.cfl.value() == 5
+    sent = []
+    monkeypatch.setattr(window.backend, "start_request", sent.append)
+    monkeypatch.setattr(window, "_populate_results", lambda *_: None)
+    window._start_backend("solve")
+    assert sent[0]["reuse_mesh_from"] == str(case)
+    completed = {"output_dir": str(case), "mode": "solve",
+                 "result_quality": {"level": "high", "trusted_for_comparison": True}}
+    window._backend_finished(completed)
+    assert window.opt_case.text() == str(case)
+    window.aoa.setValue(1.0)
+    assert window.opt_case.text() == "" and "Previous case" in window.result_quality_banner.text()
+    assert 2 not in window.workflow_stepper.completed_steps and not window.mesh_update_button.isEnabled()
+    window._start_backend("solve")
+    window.aoa.setValue(2.0)
+    window._backend_finished(completed)
+    assert 1 in window.workflow_stepper.completed_steps
+    assert window.opt_case.text() == "" and 2 not in window.workflow_stepper.completed_steps
+    window._start_backend("solve")
+    window.reynolds.setValue(6e6)
+    window._backend_finished({"output_dir": str(case), "mode": "solve",
+                              "result_quality": {"trusted_for_comparison": True}})
+    assert window.mesh_update_button.isEnabled()
+    assert not {1, 2}.intersection(window.workflow_stepper.completed_steps)
     window.close()
     application.processEvents()
 
@@ -388,3 +486,104 @@ def test_case_metadata_falls_back_to_su2_config(tmp_path: Path) -> None:
         "aoa": 2.0,
         "reynolds": 3_000_000.0,
     }
+
+
+def test_workspace_guard(application, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from core_modules.runtime_paths import APP_VERSION
+    window = MainWindow()
+    assert APP_VERSION in window.windowTitle()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *a: warnings.append(a[1]))
+    window.workdir_edit.setText(' ')
+    window._start_backend('solve')
+    assert warnings and not window.backend.running
+    window.workdir_edit.setText(str(tmp_path))
+    window.close()
+
+
+
+def test_detail_curve_drag_and_commit(application):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from qt_app.airfoil_editor import BCECanvas
+
+    def position(canvas, coords):
+        x, y = coords / canvas.device_pixel_ratio
+        return QPoint(round(x), round(canvas.height()-y))
+
+    canvas = BCECanvas()
+    canvas.resize(990, 670)
+    canvas.show()
+    original = canvas.parameters.copy()
+    for index, axis in enumerate(canvas.control_axes):
+        canvas.draw()
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton,
+                          pos=position(canvas, axis.transAxes.transform([.5, .6])))
+        application.processEvents()
+        dialog = canvas.detail
+        assert dialog.index == index
+        dialog.canvas.draw()
+        assert dialog.axis.bbox.width > axis.bbox.width
+        xy = dialog.polygon.get_xydata()[2]
+        start = position(dialog.canvas, dialog.axis.transData.transform(xy))
+        QTest.mousePress(dialog.canvas, Qt.MouseButton.LeftButton, pos=start)
+        end = start - QPoint(0, 14)
+        QTest.mouseMove(dialog.canvas, end)
+        QTest.mouseRelease(dialog.canvas, Qt.MouseButton.LeftButton, pos=end)
+        assert dialog.point.currentIndex() == 2
+        assert not np.array_equal(original, dialog.values)
+        assert np.array_equal(original, canvas.parameters)
+        dialog.apply.click()
+        assert canvas.detail is None and len(canvas.history) == 1
+        canvas.undo()
+        assert np.array_equal(original, canvas.parameters)
+
+    canvas.open_detail(1)
+    dialog = canvas.detail
+    dialog.point.setCurrentIndex(3)
+    dialog.value.setValue(18)
+    assert dialog.values[10] == 18
+    assert dialog.axis.get_ylim()[1] > 18
+    dialog.reject()
+    assert np.array_equal(original, canvas.parameters)
+    canvas.set_constraint_mode("lock_camber")
+    canvas.open_detail(1)
+    assert not canvas.detail.value.isEnabled()
+    assert not canvas.detail.apply.isEnabled()
+    canvas.detail.reject()
+    canvas.close()
+
+
+def test_canvas_drag_outside_axis(application):
+    from matplotlib.backend_bases import MouseEvent
+    from qt_app.airfoil_editor import BCECanvas
+    canvas = BCECanvas()
+    canvas.draw()
+    axis = canvas.control_axes[1]
+    canvas.sensitivity = 1.5
+    x, y = axis.transData.transform(axis.lines[1].get_xydata()[3])
+    high = axis.get_ylim()[1]
+    canvas._press(MouseEvent('button_press_event',canvas,x,y,button=1))
+    motion = MouseEvent('motion_notify_event',canvas,x,axis.bbox.ymax+5,button=1)
+    canvas._motion(motion)
+    value = canvas.parameters[10]
+    assert high < value < axis.get_ylim()[1]
+    canvas._motion(motion)
+    assert canvas.parameters[10] == value
+    canvas._release(None)
+    assert len(canvas.history)==1
+    canvas.close()
+
+def test_history_uses_attempt_time(application, tmp_path):
+    window = MainWindow()
+    window.optimization_output = tmp_path
+    (tmp_path / "optimization_history.csv").write_text(
+        "attempt,attempt_seconds,selection_seconds\n1,702.276,0.037\n")
+    window._load_optimization_history()
+    assert window.optimization_history.topLevelItem(0).text(5) == "702.28"
+    (tmp_path / "case_request.json").write_text(
+        '{"parameters":{"low_mach_sa":true,"mach":0.15,"cfl":900}}')
+    window._suggest_adjoint_cfl(tmp_path)
+    assert window.adjoint_cfl.value() == 900
+    window.close()

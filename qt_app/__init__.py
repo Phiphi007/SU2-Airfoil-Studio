@@ -1,3 +1,3 @@
 """Qt 6 desktop frontend for SU2 Airfoil Studio."""
 
-QT_FRONTEND_VERSION = "1.0.1"
+from core_modules.runtime_paths import APP_VERSION as QT_FRONTEND_VERSION

@@ -103,13 +103,6 @@ class FFDComparisonView(FigureCanvasQTAgg):
     def _draw(self) -> None:
         self.axis.clear()
         self._style(self.axis)
-        if not self.enabled:
-            message = "选择“SU2 原生 FFD”以显示控制框" if self.language == "zh" else "Select SU2 native FFD to display its control lattice"
-            self.axis.text(0.5, 0.5, message, ha="center", va="center", color="#9a9a9a", transform=self.axis.transAxes)
-            self.axis.set_xticks([])
-            self.axis.set_yticks([])
-            self.draw_idle()
-            return
         if self.geometry is None:
             self.axis.text(0.5, 0.5, "等待翼型 / Waiting for airfoil", ha="center", va="center", color="#9a9a9a", transform=self.axis.transAxes)
             self.draw_idle()
@@ -122,37 +115,38 @@ class FFDComparisonView(FigureCanvasQTAgg):
         self.axis.fill_between(x, lower, upper, color="#1672a3", alpha=0.10)
         if self.optimized is not None:
             ox, ou, ol = self.optimized
-            label = "FFD 优化翼型" if self.language == "zh" else "FFD optimized airfoil"
+            label = "优化翼型" if self.language == "zh" else "Optimized airfoil"
             self.axis.plot(ox, ou, color="#68d391", linewidth=1.8, label=label)
             self.axis.plot(ox, ol, color="#68d391", linewidth=1.8)
-        control_points = box.control_points
-        for j in (0, 1):
-            row = [point for point in control_points if int(point["j"]) == j]
-            self.axis.plot(
-                [float(point["x"]) for point in row],
-                [float(point["y"]) for point in row],
-                color="#f39c32", linewidth=1.0,
-                label=("SU2 FFD 控制框" if self.language == "zh" else "SU2 FFD lattice") if j == 0 else None,
+        if self.enabled:
+            control_points = box.control_points
+            for j in (0, 1):
+                row = [point for point in control_points if int(point["j"]) == j]
+                self.axis.plot(
+                    [float(point["x"]) for point in row],
+                    [float(point["y"]) for point in row],
+                    color="#f39c32", linewidth=1.0,
+                    label=("SU2 FFD 控制框" if self.language == "zh" else "SU2 FFD lattice") if j == 0 else None,
+                )
+            for i in range(box.degree_x + 1):
+                column = [point for point in control_points if int(point["i"]) == i]
+                self.axis.plot(
+                    [float(point["x"]) for point in column],
+                    [float(point["y"]) for point in column],
+                    color="#f39c32", linewidth=0.75, alpha=0.75,
+                )
+            active = [point for point in control_points if 0 < int(point["i"]) < box.degree_x]
+            self.axis.scatter(
+                [float(point["x"]) for point in active],
+                [float(point["y"]) for point in active],
+                s=28, color="#ffb000", edgecolors="#f3f3f3", linewidths=0.65, zorder=5,
             )
-        for i in range(box.degree_x + 1):
-            column = [point for point in control_points if int(point["i"]) == i]
-            self.axis.plot(
-                [float(point["x"]) for point in column],
-                [float(point["y"]) for point in column],
-                color="#f39c32", linewidth=0.75, alpha=0.75,
+            fixed = [point for point in control_points if int(point["i"]) in (0, box.degree_x)]
+            self.axis.scatter(
+                [float(point["x"]) for point in fixed],
+                [float(point["y"]) for point in fixed],
+                s=24, marker="s", color="#777777", edgecolors="#d0d0d0", linewidths=0.6, zorder=5,
             )
-        active = [point for point in control_points if 0 < int(point["i"]) < box.degree_x]
-        self.axis.scatter(
-            [float(point["x"]) for point in active],
-            [float(point["y"]) for point in active],
-            s=28, color="#ffb000", edgecolors="#f3f3f3", linewidths=0.65, zorder=5,
-        )
-        fixed = [point for point in control_points if int(point["i"]) in (0, box.degree_x)]
-        self.axis.scatter(
-            [float(point["x"]) for point in fixed],
-            [float(point["y"]) for point in fixed],
-            s=24, marker="s", color="#777777", edgecolors="#d0d0d0", linewidths=0.6, zorder=5,
-        )
         self.axis.set_xlabel("x/c")
         self.axis.set_ylabel("y/c")
         self.axis.set_aspect("equal", adjustable="datalim")
@@ -161,6 +155,8 @@ class FFDComparisonView(FigureCanvasQTAgg):
             if self.language == "zh"
             else f"SU2 native FFD: {box.degree_x + 1}×2 control points (end columns fixed)"
         )
+        if not self.enabled:
+            title = "翼型对比" if self.language == "zh" else "Airfoil geometry"
         self.axis.set_title(title, fontsize=10, fontweight="bold")
         legend = self.axis.legend(loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=True, fontsize=8)
         if legend:

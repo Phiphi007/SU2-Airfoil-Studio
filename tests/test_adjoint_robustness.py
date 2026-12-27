@@ -54,3 +54,31 @@ def test_changed_conditions_force_freestream_baseline(tmp_path, condition, value
     ).read_text(encoding="utf-8")
     assert f"RESTART_SOL= {'NO' if changed else 'YES'}" in cfg
     assert "CONV_FIELD= RMS_DENSITY" in cfg
+
+@pytest.mark.parametrize("budget,stable,expected", [(400, True, True), (399, True, False), (400, False, False)])
+def test_direct_resumes_only_with_full_window(tmp_path, budget, stable, expected):
+    from parametric_adjoint.optimizer import AdjointOptimizer
+    template = tmp_path / "input.cfg"
+    template.write_text("AOA= 2\n")
+    opt = AdjointOptimizer(StudyConfig(
+        source=template, output=tmp_path, steps=1,
+        executables=Executables(*(Path("su2"),)*4),
+        case=Case(Path("mesh.su2"), Path("restart.dat"), template, template)))
+    calls = []
+    def simulate(exe, cfg, work, label):
+        resumed = bool(calls)
+        if resumed:
+            assert "SOLUTION_FILENAME= out_previous" in cfg.read_text()
+            assert (work / "out_previous.dat").read_bytes() == b"checkpoint"
+        calls.append(label)
+        (work / "out.dat").write_bytes(b"checkpoint")
+        (work / "h.csv").write_text("Inner_Iter,rms[Rho],CL,CD\n" + "".join(
+            f"{i},-9,{0.3 if i or (resumed and stable) else 0.1},0.01\n" for i in range(200)))
+        return 3.
+    opt.runner.run = simulate
+    result, secs = opt._direct(tmp_path, mesh="mesh.su2", solution="in", restart="out",
+                               history="h", aoa=2, iterations=budget, label="test")
+    assert len(calls) == budget // 200
+    assert secs == 3 * len(calls)
+    assert result["quality"]["passed"] == expected
+    assert result["quality"]["total_iterations"] == len(calls)*200

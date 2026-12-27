@@ -60,6 +60,8 @@ from qt_app.workflow_stepper import WorkflowStepper
 
 
 ZH_TEXT = {
+    "Recommend settings": "推荐配置", "Diagnostics": "求解诊断", "Case history": "历史算例",
+    "Save project": "保存工程", "Open project": "打开工程",
     "File": "文件", "Run": "运行", "View": "视图", "Help": "帮助", "About": "关于",
     "Open airfoil…": "打开翼型…", "Export airfoil…": "导出翼型…", "Open SU2 mesh…": "打开 SU2 网格…",
     "Open VTU result…": "打开 VTU 结果…", "Generate mesh": "生成网格", "Run CFD": "运行 CFD", "Stop": "停止",
@@ -127,6 +129,20 @@ ZH_TEXT = {
     "Automatic by solver": "按求解器自动设置", "Euler slip wall": "Euler 滑移壁面",
     "RANS adiabatic wall": "RANS 绝热壁面", "RANS isothermal wall": "RANS 等温壁面",
     "Mesh source": "网格来源", "Generated from current airfoil": "从当前翼型生成",
+    "Verify and reuse generated mesh": "求解前校验并复用已有网格",
+    "Subsonic preset · multigrid": "亚声速预设 · 多重网格",
+    "Wake / MUSCL": "尾迹 / MUSCL",
+    "SST scheme": "SST 离散",
+    "LS · first order": "最小二乘 · 一阶",
+    "GG · first order": "Green–Gauss · 一阶",
+    "GG · second order (test)": "Green–Gauss · 二阶（试验）",
+    "Euler TE redistribution · κ 0.8": "欧拉后缘重分配 · κ 0.8",
+    "Euler TE redistribution · κ 0.9": "欧拉后缘重分配 · κ 0.9",
+    "Euler TE ≤ 0.0006 · κ 0.8": "欧拉后缘 ≤ 0.0006 · κ 0.8",
+    "Original · κ 0.5": "原网格 · κ 0.5",
+    "Spread wake · κ 0.5": "尾迹扩张 · κ 0.5",
+    "Spread + pressure · κ 0.8": "尾迹扩张 + 压力重构 · κ 0.8",
+    "Inputs changed — remesh before solving": "输入已变更，求解前自动重建网格",
     "Boundary setup required": "需要设置边界",
     "External mesh ready": "外部网格已就绪",
     "Select a closed airfoil wall inside the domain.": "请选择流场域内闭合的翼面标记。",
@@ -157,15 +173,21 @@ def _integer(value: int, minimum: int, maximum: int, step: int = 1) -> QSpinBox:
     return widget
 
 
-class MainWindow(QMainWindow):
+from qt_app.project_tools import ProjectTools, write_json
+
+
+class MainWindow(ProjectTools, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("SU2AirfoilStudioQt")
-        self.setWindowTitle(f"SU2 Airfoil Studio · V{APP_VERSION}")
+        self.setWindowTitle(f"SU2 Airfoil Studio Community · V{APP_VERSION}")
         self.resize(1500, 930)
         self.setMinimumSize(1050, 650)
         self.setDockNestingEnabled(True)
-        self.settings = QSettings("Phiphi007", "SU2AirfoilStudioQt")
+        # Isolated diagnostics must not replace the user's last workspace.
+        config = os.environ.get("SU2AUTOFOIL_SETTINGS_INI")
+        self.settings = (QSettings(config, QSettings.Format.IniFormat) if config
+                         else QSettings("Phiphi007", "SU2AirfoilStudioQt"))
         self.backend = ApiProcess(self)
         self.optimizer = OptimizerProcess(self)
         self.current_airfoil = "builtin://naca0012"
@@ -175,6 +197,11 @@ class MainWindow(QMainWindow):
         self._meshed_geometry_signature: str | None = None
         self._meshed_settings_signature: tuple | None = None
         self._mesh_exists = False
+        self._generated_mesh_case: Path | None = None
+        self._submitted_mesh_state: tuple | None = None
+        self._submitted_flow_state: tuple | None = None
+        self._linked_solve: Path | None = None
+        self._previous_conditions = False
         self.external_mesh: ImportedMesh | None = None
         self._external_request: dict | None = None
         self._active_backend_mode: str | None = None
@@ -196,7 +223,7 @@ class MainWindow(QMainWindow):
         self._connect_backend()
         self.convergence_timer = QTimer(self)
         self.convergence_timer.setInterval(750)
-        self.convergence_timer.timeout.connect(self.solver_monitor.refresh)
+        self.convergence_timer.timeout.connect(self._refresh_convergence)
         self.live_flow_timer = QTimer(self)
         self.live_flow_timer.timeout.connect(self._refresh_live_flow)
         self._update_live_flow_timer()
@@ -205,7 +232,7 @@ class MainWindow(QMainWindow):
         self._set_language("en")
         self._restore_state()
         self._log(f"Qt frontend {QT_FRONTEND_VERSION} | backend {APP_VERSION}")
-        self._log("The validated Python geometry/mesh/SU2 backend is reused without numerical changes.")
+        self._log("迭代收敛不代表网格无关 / Iterative convergence does not establish grid independence.")
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self.backend.running:
@@ -240,7 +267,7 @@ class MainWindow(QMainWindow):
         self.action_open_airfoil.setShortcut("Ctrl+O")
         self.action_open_airfoil.triggered.connect(lambda: self.editor._import())
         self.action_export_airfoil = QAction("Export airfoil…", self)
-        self.action_export_airfoil.setShortcut("Ctrl+S")
+        self.action_export_airfoil.setShortcut("Ctrl+Shift+S")
         self.action_export_airfoil.triggered.connect(lambda: self.editor._export())
         self.action_open_mesh = QAction("Open SU2 mesh…", self)
         self.action_open_mesh.triggered.connect(self._open_mesh_file)
@@ -265,6 +292,13 @@ class MainWindow(QMainWindow):
 
     def _build_menu_and_toolbar(self) -> None:
         file_menu = self.menuBar().addMenu("File")
+        for label, callback, shortcut in (("Save project", self._save_dialog, "Ctrl+S"),
+                                          ("Open project", self._open_dialog, "Ctrl+Shift+O"),
+                                          ("Case history", self._history, "Ctrl+H")):
+            action = file_menu.addAction(label)
+            action.setShortcut(shortcut)
+            action.triggered.connect(lambda checked=False, cb=callback: self._guard(cb))
+        file_menu.addSeparator()
         file_menu.addAction(self.action_open_airfoil)
         file_menu.addAction(self.action_export_airfoil)
         file_menu.addAction(self.action_open_mesh)
@@ -411,6 +445,9 @@ class MainWindow(QMainWindow):
                 translate_item(tree.topLevelItem(index))
         if hasattr(self, "editor"):
             self.editor.set_language(language)
+            self.bce_hint.setText("上下拖动控制点。双击下方任一曲线图，放大精调或输入数值。"
+                                  if language == "zh" else
+                                  "Drag points vertically. Double-click any lower plot to enlarge it or enter values.")
         if self._last_result_quality is not None:
             self._apply_result_quality(self._last_result_quality)
         self._validate_external_boundaries()
@@ -439,6 +476,7 @@ class MainWindow(QMainWindow):
         self.editor.geometryChanged.connect(self._geometry_changed)
         self.editor.airfoilPathChanged.connect(self._airfoil_path_changed)
         x, upper, lower = self.editor.canvas.current_geometry()
+        self._geometry_signature = self._geometry_digest(x, upper, lower)
         self.ffd_view.set_geometry(x, upper, lower)
 
     def _make_solver_page(self) -> QWidget:
@@ -646,7 +684,7 @@ class MainWindow(QMainWindow):
         ]
         self.workflow_stepper = WorkflowStepper(self._workflow_sources)
         self.workflow_stepper.stepClicked.connect(self.tabs.setCurrentIndex)
-        dock.setWidget(self.workflow_stepper)
+        dock.setWidget(self._tools_panel())
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
         self.pipeline_dock = dock
 
@@ -692,7 +730,7 @@ class MainWindow(QMainWindow):
 
     def _bce_properties(self) -> QWidget:
         page, form = self._panel("BCE editor")
-        label = QLabel("Drag orange control points. Chordwise range stays fixed; vertical range expands in 0.025c steps.")
+        self.bce_hint = label = QLabel()
         label.setWordWrap(True)
         label.setProperty("muted", True)
         form.addRow(label)
@@ -802,10 +840,59 @@ class MainWindow(QMainWindow):
         self.mach = _double(0.15, 0.001, 5.0, 4, 0.01)
         self.aoa = _double(2.0, -30.0, 30.0, 3, 0.25)
         self.reynolds = _double(3_000_000.0, 1_000.0, 1.0e9, 0, 100_000.0)
+        self.reynolds.valueChanged.connect(self._update_mesh_button_state)
+        self.workdir_edit.textChanged.connect(self._update_mesh_button_state)
         self.temperature = _double(288.15, 50.0, 2000.0, 2, 1.0)
         self.cfl = _double(5.0, 0.1, 1000.0, 2, 1.0)
         self.residual_min = _double(-8.0, -14.0, -1.0, 2, 0.5)
         self.iterations = _integer(1000, 1, 100000, 100)
+        self.subsonic_preset = QCheckBox("Subsonic preset · multigrid")
+        self.wake_profile = QComboBox()
+        self.sst_scheme = QComboBox()
+        self.sst_scheme.addItem("LS · first order", "baseline")
+        self.sst_scheme.addItem("GG · first order", "gg1")
+        self.sst_scheme.addItem("GG · second order (test)", "gg2")
+        self.sst_scheme.setEnabled(False)
+        self.sst_scheme.setToolTip(
+            "阶数指湍流输运。GG 同时改变流场重构。二阶使用 Barth–Jespersen 限制器，请核对收敛。\n"
+            "GG also changes flow reconstruction. Second-order turbulence uses Barth–Jespersen. Verify convergence.")
+        self.sst_scheme.currentIndexChanged.connect(self._invalidate_solution)
+        self.wake_profile.addItem("Original · κ 0.5", "original")
+        self.wake_profile.addItem("Spread wake · κ 0.5", "spread")
+        self.wake_profile.addItem("Spread + pressure · κ 0.8", "pressure")
+        self.wake_profile.addItem("Euler TE ≤ 0.0006 · κ 0.8", "euler_te")
+        self.wake_profile.addItem("Euler TE redistribution · κ 0.8", "euler_stable")
+        self.wake_profile.addItem("Euler TE redistribution · κ 0.9", "euler_balance")
+        self.wake_profile.setEnabled(False)
+        self.wake_profile.setToolTip(
+            "自建网格。欧拉试验选项限制上下后缘目标尺寸，保留更细设置。重分配最多降低尾迹加密系数 30%。请复核升力与网格收敛。\n"
+            "Generated grids only. Experimental Euler option caps both TE sizes at 0.0006, retaining finer settings. "
+            "Redistribution reduces wake refinement by up to 30%. Verify lift when changing κ. Avoid shocks and separated flow."
+        )
+        self.wake_profile.currentIndexChanged.connect(self._invalidate_solution)
+        self.wake_profile.currentIndexChanged.connect(self._update_mesh_button_state)
+        self.subsonic_preset.setToolTip(
+            "限光滑附着流，启用时自动调整 CFL 和迭代上限。\n"
+            "RANS/SA  0.10 ≤ Ma ≤ 0.20，|攻角| ≤ 6.5°，CFL 900。振荡时可降至 350。\n"
+            "SST 试验模式，同 SA 范围。自建网格，尾迹扩张，κ 0.8，默认湍流一阶，CFL 650。\n"
+            "Experimental SST · same range as SA, generated grid, κ 0.8, default first order, CFL 650.\n"
+            "SST · Tu = 0.04%, μt/μ = 0.009.\n"
+            "Euler  0.10 ≤ Ma ≤ 0.55，|攻角| ≤ 4°，CFL 100。自建网格改用无黏首层。\n"
+            "Smooth attached flow only. Roe + V-cycle, unlimited reconstruction, ≥2600 steps.\n"
+            "SA uses low Mach correction. Euler uses entropy correction and inviscid spacing.\n"
+            "Imported meshes are kept unchanged."
+        )
+        self.subsonic_preset.toggled.connect(self._toggle_subsonic_preset)
+        self.solver.currentIndexChanged.connect(self._check_subsonic_preset)
+        self.turbulence.currentIndexChanged.connect(self._check_subsonic_preset)
+        self.mach.valueChanged.connect(self._check_subsonic_preset)
+        self.aoa.valueChanged.connect(self._check_subsonic_preset)
+        for control in (self.mach, self.aoa, self.reynolds, self.temperature,
+                        self.cfl, self.residual_min, self.iterations):
+            control.valueChanged.connect(self._invalidate_solution)
+        self.solver.currentIndexChanged.connect(self._invalidate_solution)
+        self.turbulence.currentIndexChanged.connect(self._invalidate_solution)
+        self.subsonic_preset.toggled.connect(self._invalidate_solution)
         self.auto_threads = max(1, min(8, max(1, (os.cpu_count() or 2) // 2)))
         self.thread_mode = QComboBox()
         self.thread_mode.addItem(f"Automatic ({self.auto_threads})", "auto")
@@ -831,6 +918,9 @@ class MainWindow(QMainWindow):
             ("Contour interval [s]", self.live_contour_interval),
         ):
             form.addRow(label, widget)
+        form.addRow(self.subsonic_preset)
+        form.addRow("Wake / MUSCL", self.wake_profile)
+        form.addRow("SST scheme", self.sst_scheme)
         form.addRow(self.live_contour)
         self._thread_mode_changed()
         self.solver_run_button = QPushButton("Run CFD")
@@ -839,6 +929,50 @@ class MainWindow(QMainWindow):
         form.addRow(self.solver_run_button)
         self._add_default_button(form, "solver", self._reset_solver_defaults)
         return page
+
+    def _check_subsonic_preset(self, *_args) -> None:
+        from main_pipeline import supports_low_mach_sa, supports_low_mach_sst, supports_subsonic_euler
+        solver = self.solver.currentText()
+        mach, aoa = self.mach.value(), self.aoa.value()
+        eligible = (supports_low_mach_sa(solver, self.turbulence.currentText(), mach, aoa)
+                    or (self.external_mesh is None and supports_low_mach_sst(
+                        solver, self.turbulence.currentText(), mach, aoa))
+                    or supports_subsonic_euler(solver, mach, aoa))
+        if not eligible or self.sender() in (self.solver, self.turbulence):
+            self.subsonic_preset.setChecked(False)
+        self.subsonic_preset.setEnabled(eligible)
+
+    def _sync_wake_profile(self) -> None:
+        available = (self.external_mesh is None and self.subsonic_preset.isChecked()
+                     and self.solver.currentText() == "RANS")
+        euler = (self.external_mesh is None and self.subsonic_preset.isChecked()
+                 and self.solver.currentText() == "EULER")
+        for profile in ("spread", "pressure", "euler_te", "euler_balance", "euler_stable"):
+            index = self.wake_profile.findData(profile)
+            self.wake_profile.model().item(index).setEnabled(euler if profile in ("euler_te", "euler_balance", "euler_stable") else available)
+        sst = available and self.turbulence.currentText() == "SST"
+        self.sst_scheme.setEnabled(sst)
+        if not sst:
+            self.sst_scheme.setCurrentIndex(0)
+        if sst:
+            self.wake_profile.setCurrentIndex(self.wake_profile.findData("pressure"))
+        elif not self.wake_profile.model().item(self.wake_profile.currentIndex()).isEnabled():
+            self.wake_profile.setCurrentIndex(0)
+        self.wake_profile.setEnabled(euler or (available and not sst))
+
+    def _toggle_subsonic_preset(self, enabled: bool) -> None:
+        self._sync_wake_profile()
+        inviscid = enabled and self.solver.currentText() == "EULER"
+        self.y_plus.setEnabled(not inviscid)
+        if enabled:
+            self._prior_solver_controls = (self.cfl.value(), self.iterations.value())
+            self.cfl.setValue(100 if inviscid else 650 if self.turbulence.currentText() == "SST" else 900)
+            self.iterations.setValue(max(2600, self.iterations.value()))
+        else:
+            cfl, iterations = self._prior_solver_controls
+            self.cfl.setValue(cfl)
+            self.iterations.setValue(iterations)
+        self._update_mesh_button_state()
 
     def _thread_mode_changed(self, *_args) -> None:
         automatic = self.thread_mode.currentData() == "auto"
@@ -1115,6 +1249,7 @@ class MainWindow(QMainWindow):
         self._defaults_restored("网格生成", "Mesh generation")
 
     def _reset_solver_defaults(self) -> None:
+        self.subsonic_preset.setChecked(False)
         self.solver.setCurrentIndex(0)
         self.turbulence.setCurrentIndex(0)
         for widget, value in (
@@ -1289,7 +1424,6 @@ class MainWindow(QMainWindow):
             (
                 resource_root() / "solvers" / "SU2" / "bin",
                 resource_root().parent / "solvers" / "SU2" / "bin",
-                Path("E:/MyUniversity/BrainStorm/BrushAirfoil/third_party/SU2-8.5.0-ad/install_ad_mingw/bin"),
             )
         )
         required = ("SU2_CFD.exe", "SU2_CFD_AD.exe", "SU2_DOT_AD.exe", "SU2_DEF.exe")
@@ -1306,11 +1440,22 @@ class MainWindow(QMainWindow):
         )
         return next((path.resolve() for path in candidates if all((path / name).is_file() for name in dlls)), None)
 
+    def _suggest_adjoint_cfl(self, case: Path) -> None:
+        # Only inherit the validated steady low-Mach SA preset on case handoff.
+        try:
+            params = json.loads((case / "case_request.json").read_text(encoding="utf-8"))["parameters"]
+            match = (params.get("low_mach_sa") and params.get("cfl") == 900
+                     and params.get("mach", 1) <= 0.3)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            match = False
+        self.adjoint_cfl.setValue(900 if match else 50)
+
     def _browse_optimization_case(self) -> None:
         start = self.opt_case.text() or (str(self.current_case) if self.current_case else self.workdir_edit.text())
         path = QFileDialog.getExistingDirectory(self, "Select solved SU2 case", start)
         if path:
             self.opt_case.setText(path)
+            self._suggest_adjoint_cfl(Path(path))
 
     def _browse_su2_bin(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Select SU2 AD bin", self.su2_bin.text())
@@ -1319,7 +1464,7 @@ class MainWindow(QMainWindow):
 
     def _prepare_optimization(self) -> tuple[Path, Path]:
         case_text = self.opt_case.text().strip()
-        case = Path(case_text).expanduser().resolve() if case_text else self.current_case
+        case = Path(case_text).expanduser().resolve() if case_text else None
         if case is None:
             raise ValueError("Run direct CFD first or select a solved case directory.")
         free_gib = shutil.disk_usage(case).free / (1024 ** 3)
@@ -1462,15 +1607,18 @@ class MainWindow(QMainWindow):
             return
         with history.open("r", encoding="utf-8-sig", newline="") as stream:
             for row in csv.DictReader(stream):
+                elapsed = row.get("attempt_seconds") or row.get("total_seconds")
                 values = [
                     row.get("attempt", row.get("step", "")),
                     row.get("stage", ""),
                     row.get("accepted", ""),
                     row.get("objective", row.get("cd", "")),
                     row.get("trust_radius", ""),
-                    row.get("total_seconds", row.get("selection_seconds", "")),
+                    f"{float(elapsed):.2f}" if elapsed else "—",
                 ]
                 self.optimization_history.addTopLevelItem(QTreeWidgetItem(values))
+        for column in range(self.optimization_history.columnCount()):
+            self.optimization_history.resizeColumnToContents(column)
         final_airfoil = output / "final_airfoil.dat"
         if final_airfoil.is_file():
             self._log(f"Optimized airfoil: {final_airfoil}")
@@ -1567,6 +1715,8 @@ class MainWindow(QMainWindow):
         self._validate_external_boundaries()
 
     def _validate_external_boundaries(self, *_args) -> None:
+        self._check_subsonic_preset()
+        self._sync_wake_profile()
         mesh = self.external_mesh
         previous = self._external_request
         self._external_request = None
@@ -1619,6 +1769,7 @@ class MainWindow(QMainWindow):
             return
         self.external_mesh = None
         self._mesh_exists = False
+        self._generated_mesh_case = None
         self.mesh_viewer.clear()
         self._invalidate_workflow_from(1)
         self._validate_external_boundaries()
@@ -1648,7 +1799,25 @@ class MainWindow(QMainWindow):
         if hasattr(self, "workflow_stepper"):
             self.workflow_stepper.setCompletedSteps(self._workflow_completed)
 
+    def _flow_state(self) -> tuple:
+        # Record submitted conditions separately from the reusable grid.
+        p = self._parameters()
+        return (self._external_request, *(p[k] for k in (
+            "solver", "turbulence", "mach", "aoa", "reynolds", "temperature", "cfl",
+            "low_mach_sa", "low_mach_sst", "sst_scheme",
+            "subsonic_euler", "wake_profile", "iterations", "residual_min",
+        )))
+
+    def _invalidate_solution(self, *_args) -> None:
+        self._invalidate_workflow_from(2)
+
     def _invalidate_workflow_from(self, step: int) -> None:
+        if step <= 2 and self._linked_solve is not None:
+            if self.opt_case.text() == str(self._linked_solve):
+                self.opt_case.clear()
+            self._linked_solve = None
+            self._previous_conditions = True
+            self._apply_result_quality(self._last_result_quality)
         self._workflow_completed = {
             completed for completed in self._workflow_completed if completed < int(step)
         }
@@ -1665,14 +1834,17 @@ class MainWindow(QMainWindow):
     def _mesh_settings_signature(self) -> tuple | None:
         if not hasattr(self, "surface_points"):
             return None
-        return tuple(self._parameters()[name] for name in (
+        parameters = self._parameters()
+        wall = ("slip",) if parameters["subsonic_euler"] else (parameters["reynolds"], parameters["y_plus"])
+        profile = parameters["wake_profile"]
+        mesh_profile = {"pressure": "spread", "euler_stable": "euler_balance"}.get(profile, profile)
+        return wall + (mesh_profile,) + tuple(parameters[name] for name in (
             "surface_points",
             "global_refinement",
             "leading_edge_size",
             "trailing_upper_size",
             "trailing_lower_size",
             "wake_refinement",
-            "y_plus",
             "farfield",
             "domain_scale",
             "growth_ratio",
@@ -1689,8 +1861,16 @@ class MainWindow(QMainWindow):
         )
         settings_stale = (
             self._mesh_exists
-            and self._meshed_settings_signature != self._mesh_settings_signature()
+            and (self._meshed_settings_signature != self._mesh_settings_signature()
+                 or (self._generated_mesh_case is not None and not self._reuse_candidate()))
         )
+        if self.external_mesh is None:
+            label = "Generated from current airfoil"
+            if self._mesh_exists and (geometry_stale or settings_stale):
+                label = "Inputs changed — remesh before solving"
+            elif self._mesh_exists and self._generated_mesh_case:
+                label = "Verify and reuse generated mesh"
+            self.solver_mesh_source.setText(self._mesh_text(label))
         if self.external_mesh is None and (geometry_stale or settings_stale):
             self._invalidate_workflow_from(1)
         if self.external_mesh is not None:
@@ -1710,6 +1890,7 @@ class MainWindow(QMainWindow):
             accent = True
         else:
             source = "Mesh up to date"
+            self._set_workflow_completed(1)
             enabled = False
             accent = False
         text = ZH_TEXT.get(source, source) if getattr(self, "ui_language", "en") == "zh" else source
@@ -1729,10 +1910,23 @@ class MainWindow(QMainWindow):
             button.style().unpolish(button)
             button.style().polish(button)
 
-    def _mark_mesh_current(self) -> None:
+    def _reuse_candidate(self) -> Path | None:
+        case = self._generated_mesh_case
+        if case is not None and self.external_mesh is None:
+            try:
+                if (case.parent == Path(self.workdir_edit.text()).expanduser().resolve()
+                        and (case / "mesh_manifest.json").is_file()
+                        and (case / "mesh.su2").is_file()):
+                    return case
+            except (OSError, ValueError, RuntimeError):
+                pass
+        return None
+
+    def _mark_mesh_current(self, submitted=None) -> None:
         self._mesh_exists = True
-        self._meshed_geometry_signature = self._geometry_signature
-        self._meshed_settings_signature = self._mesh_settings_signature()
+        self._meshed_geometry_signature, self._meshed_settings_signature = (
+            submitted or (self._geometry_signature, self._mesh_settings_signature())
+        )
         self._set_workflow_completed(0, 1)
         self._update_mesh_button_state()
 
@@ -1775,6 +1969,11 @@ class MainWindow(QMainWindow):
             "reynolds": self.reynolds.value(),
             "temperature": self.temperature.value(),
             "cfl": self.cfl.value(),
+            "low_mach_sa": self.subsonic_preset.isChecked() and self.solver.currentText() == "RANS" and self.turbulence.currentText() == "SA",
+            "low_mach_sst": self.subsonic_preset.isChecked() and self.solver.currentText() == "RANS" and self.turbulence.currentText() == "SST",
+            "wake_profile": self.wake_profile.currentData(),
+            "sst_scheme": self.sst_scheme.currentData(),
+            "subsonic_euler": self.subsonic_preset.isChecked() and self.solver.currentText() == "EULER",
             "residual_min": self.residual_min.value(),
             "iterations": self.iterations.value(),
             "threads": self._effective_threads(),
@@ -1787,10 +1986,19 @@ class MainWindow(QMainWindow):
             return
         if self.external_mesh is not None and (mode != "solve" or self._external_request is None):
             return
-        workdir = Path(self.workdir_edit.text()).expanduser()
-        workdir.mkdir(parents=True, exist_ok=True)
-        required_gib = 2.0 if mode == "solve" else 0.5
-        free_gib = shutil.disk_usage(workdir).free / (1024 ** 3)
+        import tempfile
+        try:
+            if not self.workdir_edit.text().strip():
+                raise ValueError("请选择工作目录 / Choose a work directory")
+            workdir = Path(self.workdir_edit.text().strip()).expanduser().resolve()
+            workdir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryFile(dir=workdir):
+                pass
+            free_gib = shutil.disk_usage(workdir).free / (1024 ** 3)
+        except (ValueError, OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, "工作目录不可写 / Unwritable workspace", str(exc))
+            return
+        required_gib = 0.6 if mode == "solve" else 0.5
         if free_gib < required_gib:
             QMessageBox.critical(
                 self,
@@ -1805,13 +2013,31 @@ class MainWindow(QMainWindow):
         else:
             try:
                 source["airfoil"] = self.editor.ensure_exported()
+                candidate = self._reuse_candidate()
+                if mode == "solve" and candidate:
+                    source["reuse_mesh_from"] = str(candidate)
             except Exception as exc:
                 QMessageBox.critical(self, "Airfoil export failed", str(exc))
                 return
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         output = workdir / f"Qt_{mode}_{stamp}"
+        try:
+            self._pending_snapshot = self._snapshot()
+            self._pending_snapshot["case"] = output.name
+            if "airfoil" in source:
+                self._pending_dat = Path(source["airfoil"]).read_bytes()
+            else:
+                self._pending_dat = None
+        except Exception as exc:
+            QMessageBox.warning(self, "Project", str(exc))
+            return
+        self._submitted_inputs = self._parameters()
         self._active_backend_mode = mode
         self._active_backend_output = output
+        self._submitted_mesh_state = (self._geometry_signature, self._mesh_settings_signature())
+        self._submitted_flow_state = self._flow_state()
+        self._invalidate_workflow_from(2)
+        self._previous_conditions = False
         request = {
             "api_version": 1,
             "mode": mode,
@@ -1829,7 +2055,7 @@ class MainWindow(QMainWindow):
             self._last_result_quality = None
             self._apply_result_quality(None)
             self.solver_monitor.start(
-                output / "history.csv", residual_target=self.residual_min.value()
+                output / "history.csv", residual_target=self.residual_min.value(),
             )
             self.convergence_timer.start()
             if self.live_contour.isChecked():
@@ -1842,6 +2068,9 @@ class MainWindow(QMainWindow):
             self.progress.setRange(0, 100)
             self.progress.setValue(0)
             QMessageBox.critical(self, "Backend start failed", str(exc))
+
+    def _refresh_convergence(self):
+        self.solver_monitor.refresh()
 
     def _refresh_live_flow(self) -> None:
         """Load a stable newly-written SU2 field without resetting the user's camera."""
@@ -1859,7 +2088,6 @@ class MainWindow(QMainWindow):
         # timestamp is old enough avoids parsing a partially written XML file.
         if time.time() - stat.st_mtime < 1.5:
             return
-        first_live_contour = self._live_flow_signature is None
         try:
             self.result_viewer.load_vtu(
                 flow_path, preserve_view=self.result_viewer.dataset is not None
@@ -1871,9 +2099,6 @@ class MainWindow(QMainWindow):
             return
         self._live_flow_signature = signature
         self._live_flow_failed_signature = None
-        self.result_display_tabs.setCurrentIndex(0)
-        if first_live_contour:
-            self.tabs.setCurrentIndex(3)
         self._set_status(
             f"Live contour updated · {stat.st_size / (1024 * 1024):.1f} MiB · "
             f"{self._effective_threads()} OpenMP threads"
@@ -1891,9 +2116,14 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 100)
         self.progress.setValue(100)
         self.current_case = Path(result["output_dir"])
-        self.opt_case.setText(str(self.current_case))
+        self._persist_snapshot(self.current_case)
+        if result.get("mode") == "solve":
+            self._record_diagnostics(result,getattr(self,"_submitted_inputs",self._parameters()))
         status = result.get("status", "completed")
-        if status == "stopped_after_save":
+        if result.get("stop_mode") == "disk_low":
+            self._set_status("磁盘余量低于 512 MiB，已停止 / Stopped due to low disk space")
+            QMessageBox.warning(self,"SU2","请释放空间后检查重启文件。 / Free disk space and check restart files.")
+        elif status == "stopped_after_save":
             self._set_status(f"Stopped after saved output cycle: {self.current_case.name}")
         elif status == "stopped":
             self._set_status(f"Stopped immediately: {self.current_case.name}")
@@ -1904,8 +2134,16 @@ class MainWindow(QMainWindow):
         self._apply_result_quality(self._last_result_quality)
         self._populate_results(result)
         mode = result.get("mode")
-        if mode in {"mesh", "solve"} and self.external_mesh is None:
-            self._mark_mesh_current()
+        if (mode in {"mesh", "solve"} and self.external_mesh is None
+                and (self.current_case / "mesh.su2").is_file()):
+            self._generated_mesh_case = self.current_case.resolve()
+            self._mark_mesh_current(self._submitted_mesh_state)
+        self._submitted_mesh_state = None
+        timings = result.get("timings", {})
+        if "mesh_s" in timings:
+            self._log(f"网格 / Mesh {timings['mesh_s']:.2f} s · "
+                      f"求解 / Solver {timings.get('solver_s', 0):.2f} s · "
+                      f"总计 / Total {timings['total_s']:.2f} s")
         if mode == "solve":
             self.convergence_timer.stop()
             monitor_state = {
@@ -1920,20 +2158,33 @@ class MainWindow(QMainWindow):
             trusted = bool(
                 result.get("result_quality", {}).get("trusted_for_comparison")
             )
-            if trusted:
+            current = (1 in self._workflow_completed and
+                       self._submitted_flow_state == self._flow_state())
+            if trusted and current and result.get("result_quality", {}).get("trusted_for_optimization", True):
+                self._linked_solve = self.current_case
+                self.opt_case.setText(str(self.current_case))
+                self._suggest_adjoint_cfl(self.current_case)
                 self._set_workflow_completed(2)
                 if result.get("files"):
                     self._set_workflow_completed(3)
-                self._set_status(f"Converged · reliable result: {self.current_case.name}")
+                self._set_status(f"迭代收敛 / Iteratively converged · {self.current_case.name}")
+            elif not current:
+                self._invalidate_solution()
+                self._previous_conditions = True
+                self._apply_result_quality(self._last_result_quality)
+                self._set_status("输入已改变，请重新求解 / Inputs changed. Run CFD again.")
             else:
                 self._invalidate_workflow_from(2)
                 level = result.get("result_quality", {}).get("level", "unknown")
-                self._set_status(
-                    f"CFD finished · result reliability {level}: {self.current_case.name}"
-                )
-            self.tabs.setCurrentIndex(3)
+                self._set_status(f"CFD finished · result reliability {level}: {self.current_case.name}")
+            if self.tabs.currentIndex() == 2:
+                self.tabs.setCurrentIndex(3)
         else:
             self.tabs.setCurrentIndex(1)
+        if status in {"stopped", "stopped_after_save"}:
+            reason = {"disk_low":"磁盘空间不足 / Low disk space", "after_save":"已保存并停止 / Stopped after save"}.get(
+                result.get("stop_mode"), "已停止 / Stopped")
+            self._set_status(f"{reason} · {self.current_case.name}")
         self._active_backend_mode = None
         self._solver_paused = False
         self._solver_stop_pending = False
@@ -1969,14 +2220,69 @@ class MainWindow(QMainWindow):
             "waiting": "等待 CFD 求解完成并进行自动判定。",
         }
         if self.ui_language == "zh":
-            text = f"结果可信度：{labels_zh.get(level, level)} · {summaries_zh.get(level, summary)}"
+            if level == "provisional" and quality.get("checks", {}).get("iterative_convergence"):
+                summaries_zh["provisional"] = "按保存周期停止，请确认保存步与收敛记录一致。"
+            text = f"结果可信度：{labels_zh.get(level, level)}（迭代） · {summaries_zh.get(level, summary)}"
         else:
-            text = f"Result reliability: {labels_en.get(level, level.upper())} · {summary}"
+            text = f"Iterative reliability: {labels_en.get(level, level.upper())} · {summary}"
+        diag = quality.get("diagnostics", {})
+        if level != "invalid" and quality.get("checks", {}).get("positive_drag") is False:
+            text = ("阻力非正 · 已禁用本次结果优化，请复核网格与离散格式" if self.ui_language == "zh"
+                    else "Non-positive drag · Optimization blocked. Check mesh and numerics.")
+            if diag.get("cd_final") is not None:
+                text += f"  CD {diag['cd_final']:.7f}"
+        wake = quality.get("euler_wake")
+        if wake:
+            text += ("  ·  欧拉尾迹峰值总压亏损" if self.ui_language == "zh"
+                     else "  ·  Euler peak total pressure loss")
+            text += f" (x/c=1.2) {wake['peak_loss_pct']:.3f}%  ·  M_TE {wake['te_mach']:.5f}"
+            text += ("  无黏结果不含摩擦阻力。" if self.ui_language == "zh"
+                     else "  Inviscid results exclude skin friction.")
+        residual = (diag.get("residual_final") or {}).get("rms[Rho]")
+        if residual is not None:
+            text += (f"  log10 RMS(ρ) {residual:.3f} / {diag['target']:g}  ·  "
+                     f"ΔCL {diag['cl_range']:.2g} / {diag['cl_tolerance']:.0e}  ·  "
+                     f"ΔCD {diag['cd_range']:.2g} / {diag['cd_tolerance']:.0e}  ·  "
+                     f"N {diag['samples']}/{diag['window']}")
+            tips = {
+                "converged": ("网格无关性与实验误差需另行验证。", "Check grid independence and experimental errors separately."),
+                "insufficient_history": ("需要更多连续迭代记录。", "More contiguous iterations are required."),
+                "slow_decay": ("残差缓慢下降，建议增加迭代上限。", "Slow decay. Increase the iteration budget."),
+                "residual_not_met": ("残差仍在下降，建议增加迭代上限。", "Residual decreasing. Allow more iterations."),
+                "stagnated": ("残差停滞，请检查网格、CFL 和离散格式。", "Stalled. Check the mesh, CFL and discretization."),
+                "diverging": ("残差上升，请检查边界并降低 CFL。", "Residual rising. Check boundaries and reduce CFL."),
+                "isolated_crossing": ("只有末步达标，近期中位数仍偏高。", "Recent median residual remains too high."),
+                "force_unstable": ("气动力仍在变化，检查是否存在非定常流动。", "Forces unstable. Check for unsteady flow."),
+            }
+            if diag.get("status") in tips and level != "invalid":
+                text += "  " + tips[diag["status"]][0 if self.ui_language == "zh" else 1]
+            peak = diag.get("density_tail_peak")
+            if peak is not None and residual <= diag["target"] and peak > diag["target"] + 0.5:
+                text += (f"  近期残差峰值 {peak:.3f}，建议复算。" if self.ui_language == "zh"
+                         else f"  Recent residual spike {peak:.3f}. Recheck convergence.")
+        wall = quality.get("wall_y_plus")
+        split = quality.get("wall_forces")
+        if split:
+            text += ("  ·  末步压差 / 摩擦 CD " if self.ui_language == "zh"
+                     else "  ·  Final pressure / friction CD ")
+            text += f"{split['CD_pressure']:.7f} / {split['CD_shear']:.7f}"
+            if not split["within_tolerance"]:
+                text += ("  翼面积分与历史值不符，请复核。" if self.ui_language == "zh"
+                         else "  Check wall integration against history.")
+        if wall:
+            text += ("  ·  实算 y+ 中位 / 最大 " if self.ui_language == "zh" else "  ·  y+ median / max ")
+            text += f"{wall['median']:.2f} / {wall['maximum']:.2f}"
+            if wall["maximum"] > 1:
+                text += f"  ({wall['fraction_above_one']:.1%} > 1)"
         warnings = quality.get("warnings") or []
         scope_note = str(quality.get("scope_note", ""))
         tooltip = "\n".join(str(item) for item in warnings)
         if scope_note:
             tooltip = (tooltip + "\n\n" + scope_note).strip()
+        if self._previous_conditions and quality:
+            text = ("上次算例 · 当前输入需重新求解" if self.ui_language == "zh"
+                    else "Previous case · rerun with current inputs") + "  |  " + text
+            level = "provisional"
         self.result_quality_banner.setText(text)
         self.result_quality_banner.setToolTip(tooltip)
         self.result_quality_banner.setProperty("quality", level)
@@ -1998,12 +2304,17 @@ class MainWindow(QMainWindow):
             }
             self._apply_result_quality(self._last_result_quality)
             self._invalidate_workflow_from(2)
+        if self._active_backend_output:
+            self._persist_snapshot(self._active_backend_output)
+        self._record_diagnostics({"error":message},getattr(self,"_submitted_inputs",self._parameters()))
         self._log("ERROR: " + message)
         self._active_backend_mode = None
         self._solver_paused = False
         self._solver_stop_pending = False
         self._update_solver_controls()
-        QMessageBox.critical(self, "Task failed", message)
+        from qt_app.project_tools import diagnose
+        zh, en, _ = diagnose(self._parameters(), {"error":message}, self.external_mesh is not None)
+        QMessageBox.critical(self, "Task failed", self._t(zh,en)+"\n"+message)
 
     def _populate_results(self, result: dict) -> None:
         self.result_files.clear()
@@ -2024,7 +2335,13 @@ class MainWindow(QMainWindow):
                 flow_path = path
         if mesh_path is not None and self.external_mesh is None:
             try:
-                self.mesh_viewer.load_su2(mesh_path)
+                previous = self._generated_mesh_case
+                reuse = (result.get("mesh") or {}).get("action") == "reused"
+                if (reuse and previous and self.mesh_viewer.dataset is not None
+                        and self.mesh_viewer.source_path == previous / "mesh.su2"):
+                    self.mesh_viewer.refresh_mesh_metadata(mesh_path)
+                else:
+                    self.mesh_viewer.load_su2(mesh_path)
             except Exception as exc:
                 self._log(f"VTK mesh display failed: {exc}")
         if flow_path is not None:
@@ -2068,7 +2385,12 @@ class MainWindow(QMainWindow):
         elif path.suffix.lower() == ".su2":
             try:
                 self.mesh_viewer.load_su2(path)
-                self._mark_mesh_current()
+                # Viewing an old result cannot certify it against today's geometry.
+                if self.external_mesh is None and path.parent.resolve() != self._generated_mesh_case:
+                    self._mesh_exists = False
+                    self._generated_mesh_case = None
+                    self._invalidate_workflow_from(1)
+                    self._update_mesh_button_state()
                 self.tabs.setCurrentIndex(1)
             except Exception as exc:
                 QMessageBox.critical(self, "Mesh display failed", str(exc))

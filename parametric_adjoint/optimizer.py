@@ -96,12 +96,43 @@ class AdjointOptimizer:
         )
         self._emit(f"正问题开始：{label}，AoA={aoa:.7f}°，ITER={iterations}")
         seconds = self.runner.run(self.cfg.executables.cfd, cfg, work, f"{label}.log")
-        self._emit(f"正问题完成：{label}，耗时 {seconds:.2f} s")
         path = work / f"{history}.csv"
-        quality = assess_convergence(
-            path, self.cfg.solver.direct_residual_target, window=DIRECT_HISTORY_WINDOW,
-        )
+        segments = []
+        remaining = iterations
+        while True:
+            quality = assess_convergence(
+                path, self.cfg.solver.direct_residual_target, window=DIRECT_HISTORY_WINDOW,
+            )
+            used = int(quality.get("valid_rows", 0))
+            remaining -= used
+            segments.append({"iterations": used, "status": quality["status"],
+                             "seconds": seconds - sum(s["seconds"] for s in segments)})
+            checkpoint = work / f"{restart}.dat"
+            if (quality["status"] not in {"force_unstable", "isolated_crossing"}
+                    or quality.get("invalid_rows") or quality.get("discontinuities")
+                    or not quality["checks"].get("positive_drag")
+                    or used < DIRECT_HISTORY_WINDOW or remaining < DIRECT_HISTORY_WINDOW
+                    or not checkpoint.is_file() or not checkpoint.stat().st_size):
+                break
+            # Keep the final filenames canonical for trim corrections and subsequent AD.
+            # Each restart has its own continuous force window, excluding startup.
+            tag = f"{label}_resume_{len(segments)}"
+            previous = f"{restart}_previous"
+            checkpoint.replace(work / f"{previous}.dat")
+            path.replace(work / f"{history}_part_{len(segments)}.csv")
+            cfg = self.runner.direct_config(
+                work, name=f"{tag}.cfg", mesh=mesh, solution=previous,
+                restart=restart, history=history, aoa=aoa, iterations=remaining,
+                restart_solution=True,
+            )
+            self._emit(f"收敛窗口不足，自动续算 / Resuming CFD: {tag}, budget={remaining}")
+            seconds += self.runner.run(self.cfg.executables.cfd, cfg, work, f"{tag}.log")
+        quality.update(segments=segments, total_iterations=iterations - remaining)
+        self._emit(f"正问题完成 / Direct solve complete: {label}, {seconds:.2f} s")
         quality["passed"] = quality["passed"] and quality["trend"] != "diverging"
+        if quality["checks"].get("positive_drag") is False:
+            quality.update(passed=False, status="nonpositive_drag")
+            quality["reasons"].append("阻力非正，拒绝此设计 / Non-positive CD; design rejected.")
         if not quality["passed"]:
             self._emit(
                 f"正问题未收敛 / Direct solve did not converge: {label}. "
@@ -303,6 +334,14 @@ class AdjointOptimizer:
             self.cfg.executables.cfd_ad, cfg, work, f"cfd_ad_{objective.lower()}.log"
         )
         convergence = read_adjoint_history(work / f"history_adj_{objective.lower()}.csv")
+        from .bridge import config_number
+        target = config_number(cfg, "CONV_RESIDUAL_MINVAL", None)
+        if target is not None and convergence["final_density_residual"] > target:
+            raise RuntimeError(
+                f"{objective} 伴随未达目标 / Adjoint residual above target "
+                f"({convergence['final_density_residual']:.3g} > {target:g}). "
+                "请调整伴随 CFL 或增加迭代 / Adjust adjoint CFL or increase iterations."
+            )
         dot_seconds = self.runner.run(
             self.cfg.executables.dot_ad, cfg, work, f"dot_ad_{objective.lower()}.log"
         )

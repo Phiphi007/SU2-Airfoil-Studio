@@ -12,9 +12,10 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+from zipfile import BadZipFile
 
 from core_modules.runtime_paths import APP_VERSION, application_root, data_root, resource_root
-from core_modules.history_monitor import assess_convergence, assess_result_reliability
+from core_modules.history_monitor import assess_convergence, assess_result_reliability, wall_resolution
 
 API_VERSION = 1
 VERSION = APP_VERSION
@@ -43,7 +44,8 @@ def parse_request(request: dict):
     from main_pipeline import build_parser, validate_args
     if not isinstance(request, dict):
         raise RequestError("Request must be a JSON object.")
-    unknown = set(request) - {"api_version", "mode", "airfoil", "output_dir", "parameters", "external_mesh"}
+    unknown = set(request) - {"api_version", "mode", "airfoil", "output_dir", "parameters", "external_mesh",
+                              "reuse_mesh_from"}
     if unknown:
         raise RequestError(f"Unknown request fields: {sorted(unknown)}")
     version = request.get("api_version", API_VERSION)
@@ -53,6 +55,10 @@ def parse_request(request: dict):
     if mode not in ("mesh", "solve", "report"):
         raise RequestError("mode must be mesh, solve or report.")
     external = request.get("external_mesh")
+    previous = request.get("reuse_mesh_from")
+    if previous is not None and (external is not None or mode != "solve"
+                                 or not isinstance(previous, str) or not previous.strip()):
+        raise RequestError("reuse_mesh_from requires a generated-mesh solve and a case directory.")
     if external is not None:
         if mode not in ("mesh", "solve") or "airfoil" in request:
             raise RequestError("Use external_mesh by itself as the mesh or solve input.")
@@ -125,6 +131,7 @@ def parse_request(request: dict):
         setattr(args, key, converted)
     args.airfoil, args.output_dir = airfoil, str(output_path)
     args.external_mesh = external
+    args.reuse_mesh_from = previous
     args.mesh_only, args.post_only = mode == "mesh", mode == "report"
     try:
         validate_args(args)
@@ -161,6 +168,8 @@ def result_files(output: Path) -> dict:
 
 
 def execute(request: dict) -> tuple[dict, int]:
+    from time import perf_counter
+    started = perf_counter()
     if isinstance(request, dict) and request.get("mode") == "optimize":
         return execute_optimization(request)
     from main_pipeline import run_pipeline
@@ -214,14 +223,16 @@ def execute(request: dict) -> tuple[dict, int]:
         finally:
             if monitor:
                 monitor.close()
+    response["mesh"] = getattr(args, "mesh_info", None)
+    response["timings"] = {**getattr(args, "timings", {}), "total_s": perf_counter() - started}
     values = read_last_values(output)
     response["last_values"] = values
     if mode == "solve":
         convergence = assess_convergence(output / "history.csv", args.residual_min)
         artifacts = {
-            "history": (output / "history.csv").is_file(),
-            "flow_field": (output / "flow.vtu").is_file(),
-            "surface_data": (output / "surface_flow.csv").is_file(),
+            key: (output / name).is_file() and (output / name).stat().st_size > 0
+            for key, name in (("history", "history.csv"), ("flow_field", "flow.vtu"),
+                              ("surface_data", "surface_flow.csv"), ("restart", "restart_flow.dat"))
         }
         reliability = assess_result_reliability(
             convergence,
@@ -229,6 +240,33 @@ def execute(request: dict) -> tuple[dict, int]:
             run_status=str(response.get("status", "failed")),
             artifacts=artifacts,
         )
+        if (args.subsonic_euler and not args.external_mesh and artifacts["flow_field"]
+                and artifacts["surface_data"] and response.get("status") == "completed"):
+            try:
+                from core_modules.euler_wake import wake_section
+                reliability["euler_wake"] = wake_section(output)
+            except Exception as exc:
+                reliability["warnings"].append(f"Euler wake check unavailable: {exc}")
+        if args.solver == "RANS":
+            if (not args.external_mesh and response.get("status") == "completed"
+                    and artifacts["surface_data"] and {"CL", "CD"} <= values.keys()):
+                from core_modules.wall_forces import integrate_wall
+                try:
+                    split = integrate_wall(output, args.aoa, values)
+                except (OSError, ValueError, KeyError, IndexError, EOFError, BadZipFile, TypeError, ArithmeticError) as exc:
+                    reliability["warnings"].append(f"Wall force check unavailable: {exc}")
+                else:
+                    reliability["wall_forces"] = split
+                    if not split["within_tolerance"]:
+                        reliability["warnings"].append("Wall and history forces differ by over 1e-5.")
+            yplus = wall_resolution(output / "surface_flow.csv")
+            reliability["wall_y_plus"] = yplus
+            if not yplus:
+                reliability["warnings"].append("No valid wall Y+ statistics. Check the surface output.")
+            elif yplus["maximum"] > 1:
+                reliability["warnings"].append(
+                    "Some wall samples exceed Y+ = 1. Check wall spacing and drag sensitivity."
+                )
         response["convergence"] = convergence
         response["result_quality"] = reliability
         response["residual_target_met"] = convergence["checks"]["residual_target_met"]
@@ -248,6 +286,7 @@ def execute(request: dict) -> tuple[dict, int]:
             "No CFD convergence verdict is produced for mesh/report-only tasks."
         )
     response["files"] = result_files(output)
+    response["timings"]["total_s"] = perf_counter() - started
     result_path = output / "api_result.json"
     response["files"][result_path.name] = str(result_path)
     result_path.write_text(json.dumps(response, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
@@ -292,6 +331,9 @@ def execute_optimization(request: dict) -> tuple[dict, int]:
     baseline = json.loads(result_file.read_text(encoding="utf-8"))
     if baseline.get("mode") != "solve" or baseline.get("ok") is not True:
         raise RequestError("Optimization requires a successful direct CFD case.")
+    if (baseline.get("result_quality", {}).get("checks", {}).get("positive_drag") is False
+            or float(baseline.get("last_values", {}).get("CD", 1)) <= 0):
+        raise RequestError("基准阻力非正，请复核网格和离散格式 / Non-positive baseline CD. Check mesh and numerics.")
     convergence = baseline.get("convergence")
     if isinstance(convergence, dict):
         direct_case_converged = convergence.get("passed") is True
@@ -299,7 +341,7 @@ def execute_optimization(request: dict) -> tuple[dict, int]:
         # Backward compatibility for cases created before the structured
         # convergence report existed.
         direct_case_converged = baseline.get("residual_target_met") is True
-    if not direct_case_converged:
+    if not direct_case_converged or baseline.get("result_quality", {}).get("trusted_for_optimization") is False:
         raise RequestError(
             "The direct CFD case has not passed residual and force-stability checks. "
             "Converge it before optimization."

@@ -6,12 +6,14 @@ import argparse
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from core_modules.runtime_paths import resource_root, data_root
 
 from core_modules import (
     airfoil_processor,
     mesh_architect,
+    mesh_reuse,
     post_analyzer,
     su2_driver,
     su2_mesh_import,
@@ -91,6 +93,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--solver", choices=("RANS", "EULER"), default="RANS")
     parser.add_argument("--turbulence", choices=("SA", "SST"), default="SA")
     parser.add_argument("--cfl", type=_positive_float, default=5.0)
+    parser.add_argument("--low-mach-sa", action="store_true",
+                        help="Low Mach attached-flow RANS/SA preset. Set CFL and iterations explicitly.")
+    parser.add_argument("--low-mach-sst", action="store_true",
+                        help="Experimental low Mach SST. Requires pressure wake. Use CFL 650.")
+    parser.add_argument("--sst-scheme", choices=("baseline", "gg1", "gg2", "gg2_venkat"), default="baseline",
+                        help="SST control (least squares, first order) or matched Green-Gauss tests.")
+    parser.add_argument("--wake-profile", choices=("original", "spread", "pressure", "euler_te", "euler_balance", "euler_stable"), default="original",
+                        help="Generated grids: spread/pressure for RANS, euler_te / euler_balance / euler_stable for subsonic Euler (TE cap 0.0006, kappa 0.8 / 0.9).")
+    parser.add_argument("--subsonic-euler", action="store_true",
+                        help="Smooth subsonic Euler flow. Generated meshes use inviscid wall spacing.")
     parser.add_argument("--residual-min", type=float, default=-8.0)
     parser.add_argument("--farfield", type=_positive_float, default=20.0, help="远场半径/弦长。")
     parser.add_argument(
@@ -130,6 +142,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
+    started = time.perf_counter()
+    args.timings = {}
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -140,6 +154,7 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
     external = getattr(args, "external_mesh", None)
     imported_parameters = {}
     if external:
+        args.mesh_info = {"action": "external"}
         print("[1/5] 正在检查外部 SU2 网格 / Validating the external SU2 mesh...")
         mesh = su2_mesh_import.read_mesh(external["path"])
         if external.get("stamp") is not None and tuple(external["stamp"]) != mesh.stamp:
@@ -173,6 +188,7 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     else:
         mesh_path, chord = _generate_airfoil_mesh(args, output_dir)
+    args.timings["mesh_s"] = time.perf_counter() - started
     print(f"      网格 / Mesh: {mesh_path}")
 
     parameters = {
@@ -196,6 +212,35 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         "MUSCL_TURB": "YES" if args.solver == "RANS" else "NO",
         **imported_parameters,
     }
+    if args.low_mach_sa or args.low_mach_sst or args.subsonic_euler:
+        label = (f"低速 SST / Low Mach SST · {args.sst_scheme}" if args.low_mach_sst
+                 else "低速 SA / Low Mach SA" if args.low_mach_sa else "亚声速欧拉 / Subsonic Euler")
+        cycle = "V(2)"
+        print(f"{label} · Roe · {cycle} · CFL {args.cfl:g}")
+        correction = ("LOW_MACH_CORR= YES\nFREESTREAM_NU_FACTOR= 3.0"
+                      if args.low_mach_sa else "ENTROPY_FIX_COEFF= 0.1")
+        if args.low_mach_sst:
+            correction = "LOW_MACH_CORR= YES"
+            # EPS is a Cauchy stopping criterion. Keep the independent force range check.
+            limiter = {"gg2": "BARTH_JESPERSEN", "gg2_venkat": "VENKATAKRISHNAN"}.get(args.sst_scheme)
+            parameters.update(MUSCL_TURB="YES" if limiter else "NO",
+                              RECONSTRUCTION_GRADIENT="LEAST_SQUARES" if args.sst_scheme == "baseline" else "GREEN_GAUSS",
+                              TURB_LIMITER=limiter or "NONE",
+                              CAUCHY_EPS=2e-7, TURBULENCE_OPTIONS=(
+                f"FREESTREAM_TURBULENCEINTENSITY= 0.0004\n"
+                f"FREESTREAM_TURB2LAMVISCRATIO= 0.009"))
+        kappa = 0.8 if args.wake_profile in ("pressure", "euler_te") else 0.5
+        if args.wake_profile in ("euler_balance", "euler_stable"):
+            kappa = 0.8 if args.wake_profile == "euler_stable" else 0.9
+            print(f"试验性后缘重分配 / Euler TE redistribution · MUSCL κ = {kappa}")
+        elif args.wake_profile == "euler_te":
+            print("试验性后缘加密 / Experimental Euler TE cap 0.0006 · MUSCL κ = 0.8")
+        elif args.wake_profile != "original":
+            print(f"尾迹逐层扩张 / Graded wake · MUSCL κ = {kappa}")
+        parameters.update(
+            ADDITIONAL_NUMERICS=f"MUSCL_KAPPA_FLOW= {kappa}\n{correction}\nMGLEVEL= 2\nMGCYCLE= V_CYCLE",
+            SLOPE_LIMITER="NONE", LINEAR_SOLVER_ITER=8, LINEAR_SOLVER_ERROR=0.001,
+        )
     run_config = su2_driver.generate_config(
         parameters,
         template_path=PROJECT_ROOT / "config_template.cfg",
@@ -206,14 +251,20 @@ def run_pipeline(args: argparse.Namespace, process_control=None) -> Path | None:
         print("      --mesh-only 已启用，跳过求解与报告 / Skipping solver and report.")
         return None
 
-    su2_driver.run_cfd_streaming(
-        parameters,
-        template_path=PROJECT_ROOT / "config_template.cfg",
-        output_dir=output_dir,
-        threads=args.threads,
-        log_callback=print,
-        process_control=process_control,
-    )
+    from core_modules.checkpoints import budget
+    budget(output_dir)
+    solve_start = time.perf_counter()
+    try:
+        su2_driver.run_cfd_streaming(
+            parameters,
+            template_path=PROJECT_ROOT / "config_template.cfg",
+            output_dir=output_dir,
+            threads=args.threads,
+            log_callback=print,
+            process_control=process_control,
+        )
+    finally:
+        args.timings["solver_s"] = time.perf_counter() - solve_start
     if args.skip_report:
         print("[5/5] --skip-report 已启用，流程结束 / Report skipped; workflow complete.")
         return None
@@ -228,23 +279,71 @@ def _generate_airfoil_mesh(args: argparse.Namespace, output_dir: Path) -> tuple[
     chord = float(processed.x.max() - processed.x.min())
     velocity = args.velocity or args.mach * math.sqrt(1.4 * 287.05 * args.temperature)
     kinematic_viscosity = args.nu or velocity * chord / args.reynolds
-    print("[2/5] 正在计算目标 Y+ 对应的第一层高度 / Computing first-layer height for target Y+...")
-    wall = yplus_calc.estimate_wall_spacing(velocity, chord, kinematic_viscosity, args.y_plus)
-    print(
-        f"      Re={wall.reynolds_number:.6g}, Cf={wall.skin_friction_coefficient:.4e}, "
-        f"delta_y={wall.first_layer_height:.4e} m"
-    )
-    print("[3/5] 正在生成多块 C-H 四边形网格 / Generating multi-block C-H mesh...")
-    path = mesh_architect.generate_mesh(
-        processed.x, processed.y, wall.first_layer_height,
-        output_dir=output_dir, farfield_chords=args.farfield, domain_scale=args.domain_scale,
+    if args.subsonic_euler:
+        # A slip wall does not require viscous y+ resolution. This also removes
+        # the thin streamwise strips extending all the way to the wake outlet.
+        first_height = chord * min(0.00085 / max(1., args.global_refinement),
+                                   0.1 * args.boundary_layer_thickness)
+        print(f"[2/5] 无黏滑移壁首层 / Inviscid slip-wall spacing {first_height:.5g} m")
+    else:
+        print("[2/5] 正在计算目标 Y+ 对应的第一层高度 / Computing first-layer height for target Y+...")
+        wall = yplus_calc.estimate_wall_spacing(velocity, chord, kinematic_viscosity, args.y_plus)
+        first_height = wall.first_layer_height
+        print(f"      Re={wall.reynolds_number:.6g}, Cf={wall.skin_friction_coefficient:.4e}, "
+              f"delta_y={first_height:.4e} m")
+    settings = dict(
+        farfield_chords=args.farfield, domain_scale=args.domain_scale,
         boundary_layer_thickness_pct=args.boundary_layer_thickness, growth_ratio=args.growth_ratio,
         wall_size_pct=args.wall_size, farfield_size_pct=args.farfield_size,
         global_refinement=args.global_refinement, leading_edge_size_pct=args.leading_edge_size,
         trailing_upper_size_pct=args.trailing_upper_size, trailing_lower_size_pct=args.trailing_lower_size,
-        wake_refinement=args.wake_refinement, show_gui=args.show_gmsh,
+        wake_refinement=args.wake_refinement,
     )
+    # Keep old manifests valid in original mode. The two new profiles share
+    # identical geometry, so changing reconstruction alone does not remesh.
+    if args.wake_profile in ("euler_te", "euler_balance", "euler_stable"):
+        # Trade streamwise wake cells for surface resolution only when tightening
+        # the TE. Scale continuously for an already refined input (no abrupt switch).
+        if args.wake_profile in ("euler_balance", "euler_stable"):
+            ratio = min(args.trailing_upper_size, args.trailing_lower_size) / 0.0006
+            fraction = min(1., max(0., (ratio - 1.) / 1.5))
+            settings["wake_refinement"] = max(1., args.wake_refinement * (1. - .30 * fraction))
+            print(f"尾迹加密系数 / Effective wake refinement: {settings['wake_refinement']:.5g}")
+        # Use effective sizes in the mesh fingerprint. Never coarsen a finer user setting.
+        for key in ("trailing_upper_size_pct", "trailing_lower_size_pct"):
+            settings[key] = min(settings[key], 0.0006)
+    elif args.wake_profile != "original":
+        settings["spread_wake"] = True
+    key = mesh_reuse.fingerprint(processed.x, processed.y, first_height, settings)
+    previous = getattr(args, "reuse_mesh_from", None)
+    reason = "not_requested"
+    if previous and not args.mesh_only and not args.show_gmsh:
+        reason = mesh_reuse.try_reuse(Path(previous), output_dir, key)
+    args.mesh_info = {"action": "reused" if reason == "verified" else "generated",
+                      "reason": reason, "inputs": key, "first_height": first_height}
+    if reason == "verified":
+        print("[3/5] 复用已校验网格 / Verified mesh reused")
+        return output_dir / "mesh.su2", chord
+    print(f"[3/5] 正在生成多块 C-H 四边形网格 / Generating multi-block C-H mesh ({reason})...")
+    path = mesh_architect.generate_mesh(
+        processed.x, processed.y, first_height,
+        output_dir=output_dir, show_gui=args.show_gmsh, **settings,
+    )
+    mesh_reuse.record_mesh(output_dir, key)
     return path, chord
+
+
+def supports_low_mach_sa(solver, turbulence, mach, aoa) -> bool:
+    # Conservative applicability range for the unlimited reconstruction.
+    return solver == "RANS" and turbulence == "SA" and 0.10 <= mach <= 0.20 and abs(aoa) <= 6.5
+
+
+def supports_low_mach_sst(solver, turbulence, mach, aoa) -> bool:
+    return solver == "RANS" and turbulence == "SST" and 0.10 <= mach <= 0.20 and abs(aoa) <= 6.5
+
+
+def supports_subsonic_euler(solver, mach, aoa) -> bool:
+    return solver == "EULER" and 0.1 <= mach <= 0.55 and abs(aoa) <= 4.
 
 
 def validate_args(args: argparse.Namespace) -> None:
@@ -252,6 +351,20 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError(message)
     if args.threads < 1:
         error("--threads must be at least 1.")
+    if args.sst_scheme != "baseline" and not args.low_mach_sst:
+        error("SST reconstruction experiments require the low Mach SST preset.")
+    if args.low_mach_sst and (args.wake_profile != "pressure" or
+                              not supports_low_mach_sst(args.solver, args.turbulence, args.mach, args.aoa)):
+        error("Low Mach SST requires RANS/SST, pressure wake, Mach 0.10–0.20 and |AoA| ≤ 6.5°.")
+    if args.wake_profile in ("euler_te", "euler_balance", "euler_stable"):
+        if not args.subsonic_euler or getattr(args, "external_mesh", None):
+            error("euler_te / euler_balance / euler_stable requires the subsonic Euler preset and a generated C-H mesh.")
+    elif args.wake_profile != "original" and (not (args.low_mach_sa or args.low_mach_sst) or getattr(args, "external_mesh", None)):
+        error("Wake profiles require low Mach SA or SST and a generated C-H grid.")
+    if args.low_mach_sa and not supports_low_mach_sa(args.solver, args.turbulence, args.mach, args.aoa):
+        error("Low Mach SA requires RANS/SA, Mach 0.10–0.20 and |AoA| ≤ 6.5°.")
+    if args.subsonic_euler and not supports_subsonic_euler(args.solver, args.mach, args.aoa):
+        error("Subsonic Euler requires EULER, Mach 0.10–0.55 and |AoA| ≤ 4°.")
     if not math.isfinite(args.aoa) or not math.isfinite(args.residual_min):
         error("aoa and residual_min must be finite.")
     if args.iterations <= 0:

@@ -6,6 +6,7 @@ import csv
 import json
 import math
 from pathlib import Path
+import shutil
 import threading
 import time
 
@@ -112,7 +113,7 @@ class SolverControlMonitor:
             self._write_status("stopping", mode="immediate")
             self.controller.terminate("immediate")
         elif command == "stop_after_save":
-            current = _last_iteration(self.output / "history.csv") or 0
+            current = (_last_iteration(self.output / "history.csv") or 0)
             self._target_iteration = ((current // self.save_frequency) + 1) * self.save_frequency
             self._pending_signature = _product_signature(self.output)
             self._stable_polls = 0
@@ -144,6 +145,14 @@ class SolverControlMonitor:
 
     def _run(self) -> None:
         while not self._stop.wait(self.poll_seconds):
+            from core_modules.checkpoints import RESERVE
+            try:
+                if shutil.disk_usage(self.output).free < RESERVE:
+                    self._write_status("stopping",mode="disk_low")
+                    self.controller.terminate("disk_low")
+                    return
+            except OSError:
+                pass
             command = self._command()
             if command:
                 self._handle(command)

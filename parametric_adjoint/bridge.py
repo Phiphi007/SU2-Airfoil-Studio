@@ -41,7 +41,9 @@ def _last_result(case_dir: Path) -> dict[str, Any]:
         api_result = json.loads(api_path.read_text(encoding="utf-8"))
         # Never seed an optimization with force values from an unconverged
         # direct solve merely because the process exited normally.
-        if api_result.get("residual_target_met") is not True:
+        if (api_result.get("residual_target_met") is not True
+                or api_result.get("convergence", {}).get("passed") is False
+                or api_result.get("result_quality", {}).get("trusted_for_optimization") is False):
             return {}
         values = api_result.get("last_values", {})
         if not isinstance(values, dict):
@@ -97,6 +99,14 @@ def prepare_case_config(
     template = case_dir / "run.cfg"
     if not mesh.is_file() or not template.is_file():
         raise FileNotFoundError(f"Expected mesh.su2 and run.cfg in {case_dir}")
+    api_path = case_dir / "api_result.json"
+    if api_path.is_file():
+        result = json.loads(api_path.read_text(encoding="utf-8"))
+        if (result.get("mode") != "solve" or result.get("ok") is not True
+                or result.get("residual_target_met") is not True
+                or result.get("convergence", {}).get("passed") is False
+                or result.get("result_quality", {}).get("trusted_for_optimization") is False):
+            raise ValueError("正问题未通过收敛或输出检查 / Direct case failed convergence or output checks.")
     restart = _restart(case_dir)
     last = _last_result(case_dir)
     wall_marker = "airfoil"

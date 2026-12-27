@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trailing-upper-size", required=True, type=float)
     parser.add_argument("--trailing-lower-size", required=True, type=float)
     parser.add_argument("--wake-refinement", required=True, type=float)
+    parser.add_argument("--spread-wake", action="store_true")
     parser.add_argument("--show-gui", action="store_true")
     return parser
 
@@ -52,6 +53,7 @@ def main() -> int:
         trailing_upper_size_pct=args.trailing_upper_size,
         trailing_lower_size_pct=args.trailing_lower_size,
         wake_refinement=args.wake_refinement,
+        spread_wake=args.spread_wake,
         show_gui=args.show_gui,
         terminal_output=True,
     )

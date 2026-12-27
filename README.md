@@ -1,38 +1,31 @@
 <div align="center">
 
-<img src="assets/branding/su2_airfoil_studio_icon_v3.png" alt="SU2 Airfoil Studio" width="112">
+<img src="assets/branding/su2_airfoil_studio_icon_v3.png" width="92" alt="SU2 Airfoil Studio">
 
-# SU2 Airfoil Studio
+# SU2 Airfoil Studio Community
 
-### Airfoil design · Structured meshing · SU2 CFD · Discrete-adjoint optimization
+**V1.0.5**　·　Windows x64　·　Qt 6 + VTK　·　SU2 8.5.0
 
-[![Release](https://img.shields.io/github/v/release/Phiphi007/SU2-Airfoil-Studio?display_name=tag&style=flat-square&color=007ACC)](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/latest)
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows)](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.4)
-[![Tests](https://img.shields.io/github/actions/workflow/status/Phiphi007/SU2-Airfoil-Studio/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/Phiphi007/SU2-Airfoil-Studio/actions/workflows/tests.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-555555.svg?style=flat-square)](LICENSE)
+### [简体中文](README.zh-CN.md)　/　[English](README.en.md)
 
-## Choose your language / 选择语言
-
-### [简体中文](README.zh-CN.md) · [English](README.en.md)
-
-[中英双语说明书 / Bilingual user manual](docs/MANUAL.md) · [下载 PDF / PDF download](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/download/v1.0.4/SU2_Airfoil_Studio_User_Manual_V1.0.4.pdf) · [Pointwise validation / 实测](docs/POINTWISE_VALIDATION.md)
+[下载便携版 · Download ZIP](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/download/v1.0.5/SU2_Airfoil_Studio_V1.0.5_Windows_x64.zip)　·　[使用说明书](docs/MANUAL.zh-CN.md)　·　[User manual](docs/MANUAL.en.md)　·　[发行说明 · Release notes](RELEASE_NOTES.md)
 
 </div>
 
-[![SU2 Airfoil Studio V1.0.1](docs/images/v1.0.1/04_flow_contour.png)](README.en.md)
+[![V1.0.5 · 流场云图与迎角标注 / Flow field with chord and angle of attack](docs/images/v1.0.5/en/04_results.png)](docs/V1.0.5.md)
 
-| Airfoil design / 翼型调整 | C-H mesh / C-H 网格 |
-|---|---|
-| [![Airfoil design](docs/images/v1.0.1/01_airfoil_design.png)](README.zh-CN.md) | [![Structured mesh](docs/images/v1.0.1/02_structured_mesh.png)](README.en.md) |
-| **Live solver monitor / 实时求解监视** | **Results and contours / 结果与云图** |
-| [![Solver monitor](docs/images/v1.0.1/03_solver_monitor.png)](README.zh-CN.md) | [![Flow contour](docs/images/v1.0.1/04_flow_contour.png)](README.en.md) |
+在一个桌面窗口中调整二维翼型、检查结构化网格、运行 SU2 并比较优化前后的升阻力。也可以直接导入 Pointwise 导出的 `.su2` 网格。
 
-<div align="center">
+Edit a 2D airfoil, inspect a structured mesh, run SU2 and compare lift and drag before and after optimization in one desktop window. You can also start from a Pointwise `.su2` export.
 
-**Legacy BCE interaction · mesh-resolved D-BCE · CST/D-BCE/FFD optimization · all-quad C-H mesh · live SU2 monitoring**
+| 贝塞尔精调 · Bézier detail | 网格检查 · Mesh inspection |
+|:---:|:---:|
+| [![曲线精调](docs/images/v1.0.5/zh/06_detail.png)](docs/MANUAL.zh-CN.md) | [![2D mesh](docs/images/v1.0.5/en/02_mesh.png)](docs/MANUAL.en.md) |
+| **收敛监视 · Solver monitor** | **伴随优化 · Adjoint optimization** |
+| [![残差与升阻力](docs/images/v1.0.5/zh/03_solver.png)](README.zh-CN.md) | [![FFD lattice and airfoil](docs/images/v1.0.5/en/05_adjoint.png)](README.en.md) |
 
-[Download V1.0.4](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.4) · [下载 V1.0.4](https://github.com/Phiphi007/SU2-Airfoil-Studio/releases/tag/v1.0.4)
+**首次运行**　完整解压 Windows ZIP，双击 `SU2_Airfoil_Studio_Qt.exe`，选择可写的工作目录。无需安装 Python。
 
-[伴随优化实测与操作步骤](README.zh-CN.md#v102-伴随优化实测) · [Adjoint validation and walkthrough](README.en.md#v102-adjoint-validation)
+**First run**　Extract the whole Windows ZIP, open `SU2_Airfoil_Studio_Qt.exe` and choose a writable workspace. Python is bundled.
 
-</div>
+[本版验证 · V1.0.5 checks](docs/V1.0.5.md)　·　[Pointwise](docs/POINTWISE_VALIDATION.md)　·　[BCE 数学原理 · Mathematics](docs/MATHEMATICS.md)　·　[License](LICENSE)　·　[Third-party notices](THIRD_PARTY_NOTICES.md)

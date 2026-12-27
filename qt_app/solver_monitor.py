@@ -87,7 +87,11 @@ class SolverConvergenceMonitor(QWidget):
             line.set_data(self.iterations, ordinate)
             axis.relim()
             axis.autoscale_view()
-        count = min(len(self.iterations), self.stability_window)
+        count = 1
+        for i in range(1, min(len(self.iterations), self.stability_window)):
+            if self.iterations[-i] != self.iterations[-i - 1] + 1:
+                break
+            count += 1
         if count < self.stability_window:
             verdict = f"sampling {count}/{self.stability_window}"
         else:

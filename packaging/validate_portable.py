@@ -34,6 +34,8 @@ def main() -> None:
     env['PATH'] = str(Path(windir) / 'System32') + os.pathsep + windir
     env['LOCALAPPDATA'] = str(target / 'LocalAppData')
     env['SU2AUTOFOIL_DATA_DIR'] = str(target / 'Data')
+    env['SU2AUTOFOIL_SETTINGS_INI'] = str(target / 'test-settings.ini')
+    env['QT_QPA_PLATFORM'] = 'offscreen'
     env['SU2AUTOFOIL_SMOKE_OUTPUT'] = str(target / 'GUI Cases')
     results = {'relocated_app': str(app), 'clean_path': env['PATH'], 'checks': []}
 
@@ -113,6 +115,7 @@ def main() -> None:
     results['checks'].append('standard-library Python client reads EXE info and executes report request')
     results['status'] = 'passed'
     summary = ROOT / 'build' / 'portable' / 'validation_summary.json'
+    summary.parent.mkdir(parents=True, exist_ok=True)
     summary.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
     print('PASS:', summary, flush=True)
 
