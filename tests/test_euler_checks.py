@@ -24,6 +24,6 @@ def test_reconstruction_only_reuses_geometry(tmp_path):
             solver="EULER", mach=.4, aoa=2., subsonic_euler=True, global_refinement=.07,
             wake_profile=mode, trailing_upper_size=.0015, trailing_lower_size=.0015, wake_refinement=2.)))
         assert code == 0, result
-        keys.append(json.loads((dst / "mesh_manifest.json").read_text())["inputs"])
-        assert f"MUSCL_KAPPA_FLOW= {kappa}" in (dst / "run.cfg").read_text()
+        keys.append(json.loads((dst / "mesh_manifest.json").read_text(encoding="utf-8"))["inputs"])
+        assert f"MUSCL_KAPPA_FLOW= {kappa}" in (dst / "run.cfg").read_text(encoding="utf-8")
     assert keys[0] == keys[1]
