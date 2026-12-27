@@ -73,10 +73,22 @@ def main() -> None:
     assert solved['residual_target_met'] is False
     results['api_last_values'] = solved['last_values']
     results['checks'].append('JSON API: real C-H mesh, 2-iteration SU2 solve, CSV/VTU, four report PNGs')
+    original_result = (case / 'api_result.json').read_bytes()
     report = json.loads(invoke(['run'], {'mode': 'report', 'output_dir': str(case),
                                        'parameters': {'language': 'zh'}}).stdout)
     assert report['ok'] and report['residual_target_met'] is None
-    results['checks'].append('report-only mode regenerates Chinese report without solving')
+    assert (case / 'api_result.json').read_bytes() == original_result
+    assert json.loads((case / 'report_result.json').read_text(encoding='utf-8')) == report
+    results['checks'].append('report-only mode regenerates Chinese report without altering the solver verdict')
+    blocked_dir = target / 'blocked'
+    rejected = subprocess.run(
+        [str(app / 'AutoFoilCLI.exe'), 'run'],
+        input=json.dumps({'mode': 'optimize', 'case_dir': str(case),
+                          'output_dir': str(blocked_dir), 'method': 'bce', 'steps': 1}),
+        capture_output=True, text=True, encoding='utf-8', env=env, cwd=target, timeout=30)
+    assert rejected.returncode == 2 and 'force-stability' in json.loads(rejected.stdout)['error']['message']
+    assert not blocked_dir.exists()
+    results['checks'].append('unconverged CFD case blocked before adjoint optimization')
     if args.external_mesh:
         mesh = args.external_mesh.resolve()
         external = target / 'Pointwise case'

@@ -287,7 +287,9 @@ def execute(request: dict) -> tuple[dict, int]:
         )
     response["files"] = result_files(output)
     response["timings"]["total_s"] = perf_counter() - started
-    result_path = output / "api_result.json"
+    # History and optimization use the original solver verdict. A report-only
+    # request (even a failed one) must not replace that case's metadata.
+    result_path = output / ("report_result.json" if mode == "report" else "api_result.json")
     response["files"][result_path.name] = str(result_path)
     result_path.write_text(json.dumps(response, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     return response, exit_code

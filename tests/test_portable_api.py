@@ -13,6 +13,19 @@ from tests.tmp_workspace import workspace_temp_dir
 
 
 class PortableAPITests(unittest.TestCase):
+    def test_report_does_not_replace_direct_solution(self):
+        with workspace_temp_dir() as root:
+            for name in ('history.csv', 'surface_flow.csv'):
+                (root / name).write_text('CL,CD\n0.2,0.01\n', encoding='utf-8')
+            original = b'{"ok":true,"mode":"solve","result_quality":{"level":"high"}}'
+            (root / 'api_result.json').write_bytes(original)
+            for error in (None, ValueError('bad plot')):
+                with self.subTest(error=error), patch('main_pipeline.run_pipeline', side_effect=error, return_value=None):
+                    result, status = api.execute({'mode': 'report', 'output_dir': str(root)})
+                    self.assertEqual(status, int(error is not None))
+                    self.assertEqual((root / 'api_result.json').read_bytes(), original)
+                    self.assertEqual(json.loads((root / 'report_result.json').read_text(encoding='utf-8')), result)
+
     def test_defaults_and_parameter_conversion(self):
         with workspace_temp_dir() as root:
             args, mode, output = api.parse_request({'output_dir': str(root / 'case'),

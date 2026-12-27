@@ -7,11 +7,13 @@
 - 双击贝塞尔曲线打开精调窗口。选择 D-BCE 重拟合后，预览、网格和求解沿用确认的翼型。重新编辑控制点会切回手调几何。
 - 可按工况预览推荐设置，复用通过核验的网格，并在求解前检查可用磁盘空间。结合残差和升阻力变化查看诊断建议。
 - 保存和恢复 `.su2proj` 工程，在历史中查找、标记和重新打开算例。保存工程后仍须保留原始外部网格及算例目录。
+- 命令行单独重建报告会写入 `report_result.json`，保留 `api_result.json` 中的原始求解结果和收敛判定。
 - 双语说明书包含 16 张界面截图。便携包附带 Qt、VTK、Gmsh 和 SU2，完整解压后运行。
 
 - Double-click a Bézier curve for detailed edits. After accepting a D-BCE refit, preview, meshing and CFD use the same section. Editing control points again returns to the manual shape.
 - Review suggested settings for the operating point, reuse verified grids and check free space before solving. Inspect diagnostics based on residual and lift/drag histories.
 - Save and restore `.su2proj` files, find and label previous cases, and reopen their results. Keep external meshes and case folders alongside the project.
+- Report-only runs now write `report_result.json` and preserve the original solver results and convergence verdict in `api_result.json`.
 - The online manuals include 16 screenshots in Chinese and English. Extract the complete Windows package to use the bundled Qt, VTK, Gmsh and SU2 tools.
 
 ## V1.0.4
